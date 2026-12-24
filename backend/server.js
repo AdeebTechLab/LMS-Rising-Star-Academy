@@ -62,32 +62,10 @@ async function teacherMayUseClass(executor, userId, classId) {
 
 app.get('/api/health', async (req, res) => {
   try {
-    const [info] = await db.query('SELECT DATABASE() AS current_db');
-    const [tables] = await db.query("SHOW TABLES LIKE 'users'");
-    const [roles] = await db.query("SHOW TABLES LIKE 'roles'");
-    const [logs] = await db.query("SHOW TABLES LIKE 'activity_logs'");
-    let login_probe = 'ok';
-    try {
-      await db.execute(
-        `SELECT u.*, r.name AS role FROM users u JOIN roles r ON r.id=u.role_id WHERE (LOWER(u.username)=? OR LOWER(u.email)=?) AND u.active=TRUE`,
-        ['__probe__', '__probe__']
-      );
-    } catch (error) {
-      login_probe = error.message;
-    }
-    res.json({
-      ok: true,
-      database: 'connected',
-      current_db: info[0].current_db,
-      users_table: tables.length > 0,
-      roles_table: roles.length > 0,
-      activity_logs_table: logs.length > 0,
-      login_probe,
-      has_jwt_secret: Boolean(process.env.JWT_SECRET),
-      node: process.version
-    });
+    await db.query('SELECT 1');
+    res.json({ ok: true, database: 'connected' });
   } catch (error) {
-    res.status(503).json({ ok: false, database: 'unavailable', detail: error.message });
+    res.status(503).json({ ok: false, database: 'unavailable' });
   }
 });
 
@@ -679,7 +657,7 @@ app.use((error, req, res, next) => {
   console.error(error);
   if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message:'Duplicate record or identifier' });
   if (error.message?.startsWith('Invalid marks')) return res.status(400).json({ message:error.message });
-  res.status(500).json({ message:'An unexpected server error occurred', debug: error.message, stack: process.env.NODE_ENV === 'production' ? undefined : error.stack });
+  res.status(500).json({ message:'An unexpected server error occurred' });
 });
 
 const port=Number(process.env.PORT||5000);
