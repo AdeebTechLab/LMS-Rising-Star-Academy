@@ -62,10 +62,17 @@ async function teacherMayUseClass(executor, userId, classId) {
 
 app.get('/api/health', async (req, res) => {
   try {
-    await db.query('SELECT 1');
-    res.json({ ok: true, database: 'connected' });
-  } catch {
-    res.status(503).json({ ok: false, database: 'unavailable' });
+    const [info] = await db.query('SELECT DATABASE() AS current_db');
+    const [tables] = await db.query("SHOW TABLES LIKE 'users'");
+    res.json({
+      ok: true,
+      database: 'connected',
+      current_db: info[0].current_db,
+      users_table: tables.length > 0,
+      node: process.version
+    });
+  } catch (error) {
+    res.status(503).json({ ok: false, database: 'unavailable', detail: error.message });
   }
 });
 
