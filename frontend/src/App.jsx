@@ -4,12 +4,14 @@ import {
   LayoutDashboard, School, Users, CalendarCheck, BookOpen, ClipboardList,
   GraduationCap, WalletCards, CircleDollarSign, FileBarChart,
   LogOut, Menu, X, Search, Plus, Save, MessageCircle, Download,
-  Bell, ChevronRight, TrendingUp, TrendingDown, MoreHorizontal
+  Bell, ChevronRight, TrendingUp, TrendingDown, MoreHorizontal, Eye, EyeOff
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import './App.css';
 
-const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api' });
+const configuredApiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+const apiBaseUrl = /\/api$/i.test(configuredApiUrl) ? configuredApiUrl : `${configuredApiUrl}/api`;
+const api = axios.create({ baseURL: apiBaseUrl });
 api.interceptors.request.use(config => {
   const saved = localStorage.getItem('rsa_auth');
   const token = saved ? JSON.parse(saved).token : '';
@@ -27,11 +29,43 @@ api.interceptors.response.use(response=>response,error=>{
 });
 
 function appError(error) {
+  if (error.response?.status === 404 && !error.response?.data?.message) {
+    return 'API endpoint not found. Check that VITE_API_URL points to your Render API and ends in /api.';
+  }
   return error.response?.data?.message || error.message || 'Request failed';
 }
 
 function displayUserName(name) {
   return name === 'System Administrator' ? 'Administrator' : name;
+}
+
+function PasswordInput({ label, value, onChange, placeholder, autoComplete, minLength, maxLength, required = true }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label>{label}
+      <span className="password-input-wrap">
+        <input
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          required={required}
+          minLength={minLength}
+          maxLength={maxLength}
+        />
+        <button
+          type="button"
+          className="password-toggle"
+          onClick={() => setVisible(!visible)}
+          aria-label={visible ? 'Hide password' : 'Show password'}
+          aria-pressed={visible}
+        >
+          {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      </span>
+    </label>
+  );
 }
 
 function localDateString(date=new Date()) {
@@ -193,13 +227,13 @@ function Login({ onLogin }) {
             <label>Full Name<input value={registration.name} onChange={e => setRegistration({ ...registration, name: e.target.value })} placeholder="Enter your full name" autoComplete="name" required maxLength={150} autoFocus /></label>
             <label>Username<input value={registration.username} onChange={e => setRegistration({ ...registration, username: e.target.value })} placeholder="Choose a username" autoComplete="username" required minLength={3} maxLength={100} pattern="[A-Za-z0-9._-]+" /></label>
             <label>Email<input type="email" value={registration.email} onChange={e => setRegistration({ ...registration, email: e.target.value })} placeholder="Enter your email" autoComplete="email" required maxLength={150} /></label>
-            <label>Password<input type="password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="At least 8 characters" autoComplete="new-password" required minLength={8} /></label>
-            <label>Confirm Password<input type="password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" required minLength={8} /></label>
+            <PasswordInput label="Password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} />
+            <PasswordInput label="Confirm Password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" minLength={8} />
           </>
         ) : (
           <>
             <label>Email or Username<input value={username} onChange={e => setUsername(e.target.value)} placeholder="Enter email or username" autoComplete="username" autoFocus required /></label>
-            <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" autoComplete="current-password" required /></label>
+            <PasswordInput label="Password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" autoComplete="current-password" />
           </>
         )}
         <button className="primary full" disabled={loading}>{loading ? (isCreatingAccount ? 'Creating account...' : 'Signing in...') : (isCreatingAccount ? 'Create Account' : 'Sign In')}<ChevronRight size={17}/></button>
@@ -750,7 +784,7 @@ function Teachers(){
       <label>Phone<input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required/></label>
       <label>Username<input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} required={!editing} disabled={!!editing}/></label>
-      <label>{editing?'New password (optional)':'Password'}<input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder={editing?'Leave blank to keep current password':'At least 12 characters'} required={!editing} minLength={12} maxLength={72}/></label>
+      <PasswordInput label={editing?'New password (optional)':'Password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder={editing?'Leave blank to keep current password':'At least 12 characters'} required={!editing} minLength={12} maxLength={72}/>
       <label className="full-field">Address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
       <label className="full-field">Account status<select value={form.active?'active':'inactive'} onChange={e=>setForm({...form,active:e.target.value==='active'})}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
       <div className="full-field teacher-assignment-picker"><strong>Assigned classes</strong><p>Select the classes this teacher can access.</p><div className="check-grid">{classes.map(classItem=><label key={classItem.id}><input type="checkbox" checked={form.classIds.includes(Number(classItem.id))} onChange={()=>toggle('classIds',Number(classItem.id))}/>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</label>)}</div></div>
