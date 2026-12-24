@@ -208,3 +208,46 @@
 .result-entry-panel .table-wrap tbody tr:hover{background:#f8faff}.result-entry-panel .table-wrap td{height:62px}
 .result-empty{padding:36px 18px;text-align:center;color:var(--muted);font-size:13px}
 @media(max-width:760px){.result-selection-panel{grid-template-columns:1fr}.result-assessment-card{align-items:flex-start;flex-direction:column}.result-total{align-items:flex-start}.result-entry-summary{grid-template-columns:1fr;gap:8px}.result-entry-head{align-items:stretch;flex-direction:column}.result-entry-tools{align-items:stretch;flex-direction:column}.result-search{width:100%}.result-entry-tools .primary{width:100%}}
+
+@media(max-width:760px){
+  .stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .welcome-row{flex-wrap:wrap;gap:12px;align-items:flex-start;flex-direction:column}
+  .welcome-row .primary{width:100%}
+  .page-title{min-width:0;flex:1;overflow:hidden}
+  .page-title strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top-actions{gap:8px;min-width:0}
+  .menu-button,.mobile-close{min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;padding:0}
+  .sidebar{visibility:hidden;transition:transform .2s,visibility .2s}
+  .sidebar.open{visibility:visible}
+  .table-wrap{-webkit-overflow-scrolling:touch}
+  .table-action{height:36px;padding:0 12px;font-size:12px}
+  .icon-button{width:44px;height:44px}
+  input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}
+  .modal-backdrop{padding:10px;align-items:flex-end}
+  .modal{max-height:94vh;border-radius:12px 12px 0 0}
+  .modal-head h3{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .modal-actions{height:auto;flex-direction:column-reverse;gap:8px}
+  .modal-actions .primary,.modal-actions .secondary{width:100%;height:44px}
+  .profile-card{flex-direction:column;align-items:flex-start;gap:14px;padding:18px}
+  .profile-card>div:last-child{grid-template-columns:90px 1fr;width:100%}
+  .teacher-welcome{height:auto;min-height:200px;padding:28px 20px}
+  .teacher-welcome h1{font-size:24px}
+  .attendance-save-note{white-space:normal}
+  .fee-history-summary{flex-wrap:wrap}
+  .fee-history-summary>div{min-width:140px}
+  .finance-toolbar{flex-wrap:wrap;gap:8px}
+  .finance-toolbar select{min-width:0;width:100%}
+  .fee-toolbar{flex-wrap:wrap;gap:8px}
+  .fee-toolbar .search-box{max-width:none;flex-basis:100%}
+  .fee-toolbar>select{min-width:0;width:100%}
+  .login-card{padding:24px 20px}
+}
+@media(max-width:400px){
+  .stat-grid{grid-template-columns:1fr}
+  .check-grid{grid-template-columns:1fr}
+  .student-toolbar,.teacher-toolbar,.subject-toolbar,.test-toolbar{grid-template-columns:1fr}
+  .welcome-row h1{font-size:20px}
+  .content{padding:16px 10px}
+  .login-card{padding:22px 16px}
+  .modal-backdrop{padding:6px}
+}
