@@ -679,7 +679,7 @@ app.use((error, req, res, next) => {
   console.error(error);
   if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message:'Duplicate record or identifier' });
   if (error.message?.startsWith('Invalid marks')) return res.status(400).json({ message:error.message });
-  res.status(500).json({ message:'An unexpected server error occurred' });
+  res.status(500).json({ message:'An unexpected server error occurred', debug: error.message, stack: process.env.NODE_ENV === 'production' ? undefined : error.stack });
 });
 
 const port=Number(process.env.PORT||5000);
