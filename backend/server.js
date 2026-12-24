@@ -270,7 +270,7 @@ app.get('/api/subjects', authenticate, async (req,res,next)=>{
   try {
     const [rows]=await db.execute(`SELECT s.id,s.name,s.code,s.maximum_marks,
       GROUP_CONCAT(c.id ORDER BY c.id) AS class_ids,
-      GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ') AS class_names
+      GROUP_CONCAT(CONCAT(c.name, IF(c.section IS NULL OR c.section='', '', CONCAT(' - ', c.section))) ORDER BY c.name SEPARATOR ', ') AS class_names
       FROM subjects s
       LEFT JOIN class_subjects cs ON cs.subject_id=s.id
       LEFT JOIN classes c ON c.id=cs.class_id AND c.active=TRUE

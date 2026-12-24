@@ -758,7 +758,7 @@ function Teachers(){
   ];
   const teacherRows=filteredRows.map(teacher=>{
     const assignedClasses=(teacher.classIds||[]).map(id=>classes.find(classItem=>Number(classItem.id)===Number(id))?.name).filter(Boolean);
-    const assignedSubjects=(teacher.subjectIds||[]).map(id=>subjects.find(subject=>Number(subject.id)===Number(id))?.name).filter(Boolean);
+    const assignedSubjects=(teacher.subjectIds||[]).map(id=>subjects.find(subject=>Number(subject.id)===Number(id))).filter(Boolean).map(subject=>subject.classNames?`${subject.name} - ${subject.classNames}`:subject.name);
     const assignmentTags=(items,label)=>items.length?<div className="teacher-assignment-tags">{items.slice(0,2).map(item=><span key={`${label}-${teacher.id}-${item}`}>{item}</span>)}{items.length>2&&<span className="teacher-more-tag">+{items.length-2}</span>}</div>:<span className="teacher-unassigned">No {label.toLowerCase()} assigned</span>;
     return [
       <div className="teacher-name-cell" key={`name-${teacher.id}`}><span>{teacher.name?.charAt(0)?.toUpperCase()||'T'}</span><div><strong>{teacher.name}</strong><small>{teacher.username||'No username'}</small></div></div>,
@@ -788,7 +788,7 @@ function Teachers(){
       <label className="full-field">Address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
       <label className="full-field">Account status<select value={form.active?'active':'inactive'} onChange={e=>setForm({...form,active:e.target.value==='active'})}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
       <div className="full-field teacher-assignment-picker"><strong>Assigned classes</strong><p>Select the classes this teacher can access.</p><div className="check-grid">{classes.map(classItem=><label key={classItem.id}><input type="checkbox" checked={form.classIds.includes(Number(classItem.id))} onChange={()=>toggle('classIds',Number(classItem.id))}/>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</label>)}</div></div>
-      <div className="full-field teacher-assignment-picker"><strong>Assigned subjects</strong><p>Select the subjects this teacher can manage.</p><div className="check-grid">{subjects.map(subject=><label key={subject.id}><input type="checkbox" checked={form.subjectIds.includes(Number(subject.id))} onChange={()=>toggle('subjectIds',Number(subject.id))}/>{subject.name}</label>)}</div></div>
+      <div className="full-field teacher-assignment-picker"><strong>Assigned subjects</strong><p>Select the subjects this teacher can manage. Each subject shows the classes it is taught in.</p><div className="check-grid">{subjects.map(subject=><label key={subject.id}><input type="checkbox" checked={form.subjectIds.includes(Number(subject.id))} onChange={()=>toggle('subjectIds',Number(subject.id))}/>{subject.name}{subject.classNames?` - ${subject.classNames}`:''}</label>)}</div></div>
     </FormModal>}
     <section className="panel teacher-directory">
       <div className="teacher-directory-head"><div><span>Staff directory</span><h3>Teacher accounts</h3></div><span>{filteredRows.length} of {rows.length} teachers{loading?' · Updating':''}</span></div>
