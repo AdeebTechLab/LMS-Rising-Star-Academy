@@ -33,6 +33,20 @@ node setup-database.js
 
 The setup script checks the database connection, creates missing schema objects, applies the subject archive-column migration, and ensures the initial Admin and Teacher accounts exist. Existing account passwords are never reset by setup. If an initial account must be created, set `INITIAL_ADMIN_PASSWORD` and/or `INITIAL_TEACHER_PASSWORD` in `backend/.env` to unique passwords of at least 12 characters before running the script.
 
+## Deploy to Render and Vercel
+
+The backend is configured as a Render web service in `render.yaml`; the frontend is a Vite app configured for Vercel in `frontend/vercel.json`.
+
+1. Push the repository to GitHub. Do not commit `backend/.env`; set production secrets in Render's environment settings instead.
+2. In Render, create a Blueprint from the repository and review the `rsa-lms-api` web service. Set the prompted `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and `CORS_ORIGIN` values. Use the database provider's TLS requirements (`DB_SSL=true` for Aiven). Render generates `JWT_SECRET`.
+3. Ensure the MySQL provider allows connections from Render. If its network access is IP-restricted, allow the outbound IPs shown in the Render service settings.
+4. Deploy the backend and copy its public URL, for example `https://rsa-lms-api.onrender.com`.
+5. In Vercel, import the same repository and set the project root directory to `frontend`. Use the Vite defaults (`npm run build`, output directory `dist`) and add `VITE_API_URL` with the backend URL followed by `/api`, e.g. `https://rsa-lms-api.onrender.com/api`.
+6. Deploy the frontend, then set Render's `CORS_ORIGIN` to the exact Vercel site origin, e.g. `https://your-project.vercel.app` (no trailing slash). Redeploy/restart the Render service after changing it.
+7. Check `https://<your-render-service>.onrender.com/api/health`, then sign in through the Vercel site. The initial Admin account must already exist in MySQL; run `node setup-database.js` locally with the production database settings if it has not been provisioned.
+
+The frontend must use the deployed API URL; leaving `VITE_API_URL` unset makes it call localhost, which will not work for site visitors.
+
 ## Run the application
 
 Start the backend in one PowerShell window:
