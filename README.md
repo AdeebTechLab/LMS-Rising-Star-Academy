@@ -1,1 +1,121 @@
-# LMS-Rising-Star-Academy
+# RSA LMS
+
+Responsive school management application with a React/Vite frontend, Express API, and MySQL database. The application provides separate Admin and Teacher sign-in roles.
+
+## Requirements
+
+- Node.js 20 or newer
+- npm
+- Access to the configured MySQL database
+
+## Project layout
+
+```text
+RSA LMS/
+├── backend/       Express API, database connection, and setup script
+├── database/      MySQL schema
+└── frontend/      React and Vite application
+```
+
+## Database configuration
+
+The backend reads database and API settings from `backend/.env`. This workspace is configured to connect to the Aiven MySQL database. Keep this file private; it contains credentials and must not be committed or shared.
+
+If configuring another database, copy `backend/.env.example` to `backend/.env` and set the database host, port, user, password, database name, TLS setting, JWT secret, and frontend origin.
+
+After configuring the environment, prepare the schema and initial accounts from PowerShell:
+
+```powershell
+cd "C:\Users\Adeeb\Downloads\RSA LMS\backend"
+npm install
+node setup-database.js
+```
+
+The setup script checks the database connection, creates missing schema objects, applies the subject archive-column migration, and ensures the initial Admin and Teacher accounts exist. Existing account passwords are never reset by setup. If an initial account must be created, set `INITIAL_ADMIN_PASSWORD` and/or `INITIAL_TEACHER_PASSWORD` in `backend/.env` to unique passwords of at least 12 characters before running the script.
+
+## Run the application
+
+Start the backend in one PowerShell window:
+
+```powershell
+cd backend
+npm install
+npm run dev
+```
+
+The API runs at `http://127.0.0.1:5000`. To run without file watching, use `npm start` instead of `npm run dev`.
+
+Start the frontend in a second PowerShell window:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://127.0.0.1:5173` in a browser. Keep both terminals running while using the application.
+
+## Login
+
+Sign in using the Admin or Teacher email account provisioned in the database, and its current password. Use unique, strong passwords before storing real student or financial data.
+
+The sign-in page also lets new teachers create an account. Public registration creates teacher accounts only. The first Admin account is provisioned through the database setup script; do not expose an unauthenticated admin-creation endpoint.
+
+## Available modules
+
+### Admin
+
+- Dashboard and financial overview
+- Class management
+- Student registration and search
+- Daily class attendance
+- Subject management with multi-class assignments, filters, editing, and archiving
+- Test creation, teacher test creation, and class-wide result entry
+- Teacher account creation, editing, deactivation, and class/subject assignments
+- Monthly fee tracking, payment history, status filters, and WhatsApp reminders
+- Combined income and expense ledger with summary totals and transaction filters
+- Class/student attendance and test reports downloadable as PDFs
+
+### Teacher
+
+- Teacher dashboard
+- Assigned class list with active student counts
+- Test results entry
+- Test list
+- Published results
+- Profile information
+
+## Useful commands
+
+Check backend availability:
+
+```powershell
+curl.exe -i http://127.0.0.1:5000/api/health
+```
+
+Run backend syntax checks and report PDF tests:
+
+```powershell
+cd "C:\Users\Adeeb\Downloads\RSA LMS\backend"
+npm test
+```
+
+Build the frontend for production:
+
+```powershell
+cd "C:\Users\Adeeb\Downloads\RSA LMS\frontend"
+npm run build
+```
+
+Preview the production frontend build locally:
+
+```powershell
+npm run preview
+```
+
+## Security notes
+
+- Keep `backend/.env` private. If its database password or JWT secret has been exposed, rotate them in the database provider and update the environment file.
+- Use a unique, long random `JWT_SECRET` outside local development.
+- Do not use default or weak account passwords with real data.
+- The frontend talks to the backend API; database credentials belong only in the backend environment.
