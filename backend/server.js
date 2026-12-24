@@ -661,4 +661,4 @@ app.use((error, req, res, next) => {
 });
 
 const port=Number(process.env.PORT||5000);
-app.listen(port,()=>console.log(`RSA LMS API listening on port ${port}`));
+app.listen(port,()=>console.log(`LMS Rising Star Academy API listening on port ${port}`));

@@ -95,7 +95,7 @@ function App() {
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="brand">
           <img src="/logo.png" alt="Institution logo" />
-          <div><strong>RSA LMS</strong><span>School Management</span></div>
+          <div><strong>LMS Rising Star Academy</strong><span>School Management</span></div>
           <button className="mobile-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button>
         </div>
         <nav>
@@ -179,11 +179,11 @@ function Login({ onLogin }) {
   };
   return (
     <div className="login-page">
-      <div className="login-brand"><img src="/logo.png" alt="RSA LMS logo"/><div><b>RSA LMS</b><span>Learn • Lead • Serve</span></div></div>
+      <div className="login-brand"><img src="/logo.png" alt="LMS Rising Star Academy logo"/><div><b>LMS Rising Star Academy</b><span>Learn • Lead • Serve</span></div></div>
       <form className="login-card" onSubmit={submit}>
         <div className="login-heading">
-          <span>{isCreatingAccount ? 'Join RSA LMS' : 'Welcome back'}</span>
-          <h1>{isCreatingAccount ? 'Create Teacher Account' : 'Sign in to RSA LMS'}</h1>
+          <span>{isCreatingAccount ? 'Join LMS Rising Star Academy' : 'Welcome back'}</span>
+          <h1>{isCreatingAccount ? 'Create Teacher Account' : 'Sign in to LMS Rising Star Academy'}</h1>
           <p>{isCreatingAccount ? 'Create an account to access the LMS as a teacher' : 'Enter your credentials to continue'}</p>
         </div>
         {error && <div className="alert error">{error}</div>}
@@ -457,7 +457,7 @@ function Attendance(){
   const attendanceRows=filteredRows.map(r=>{
     const phone=normalizeWhatsAppNumber(r.guardian_phone);
     const statusLabel={present:'Present',absent:'Absent',leave:'Leave'}[r.status];
-    const text=`Assalam-o-Alaikum ${r.father_name||'Guardian'}, ${r.name} (Roll ${r.roll_number}) was marked ${statusLabel} on ${date}. - RSA LMS`;
+    const text=`Assalam-o-Alaikum ${r.father_name||'Guardian'}, ${r.name} (Roll ${r.roll_number}) was marked ${statusLabel} on ${date}. - LMS Rising Star Academy`;
     const whatsappUrl=phone&&statusLabel?`https://wa.me/${phone}?text=${encodeURIComponent(text)}`:'';
     const whatsappButton=whatsappUrl&&reportReady[r.id]&&!saving
       ? <a className="whatsapp-reminder attendance-whatsapp" href={whatsappUrl} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp attendance report for ${r.name}`}><MessageCircle size={14}/>WhatsApp</a>
@@ -820,7 +820,7 @@ function Fees(){
       const dueDate=r.next_due_date?String(r.next_due_date).slice(0,10):'';
       const status=pending<=0?{label:'Paid',kind:'paid'}:dueDate&&dueDate<today?{label:'Overdue',kind:'overdue'}:dueDate===today?{label:'Due Today',kind:'due'}:{label:'Pending',kind:'pending'};
       const phone=normalizeWhatsAppNumber(r.guardian_phone);
-      const message=`Assalam-o-Alaikum ${r.guardian_name||'Guardian'}, ${r.name} has an outstanding fee balance of PKR ${pending.toLocaleString()}. Please contact RSA LMS for details.`;
+      const message=`Assalam-o-Alaikum ${r.guardian_name||'Guardian'}, ${r.name} has an outstanding fee balance of PKR ${pending.toLocaleString()}. Please contact LMS Rising Star Academy for details.`;
       const reminder=pending>0?(phone?<a className="whatsapp-reminder" href={`https://wa.me/${phone}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp fee reminder for ${r.name}`}><MessageCircle size={14}/>WhatsApp</a>:<span className="no-guardian-phone">No phone</span>):'—';
       const dueLabel=dueDate?new Date(`${dueDate}T00:00:00`).toLocaleDateString():'—';
       return [<div className="fee-student-cell" key={r.id}><strong>{r.name}</strong><span>Roll {r.roll_number}</span></div>,r.class_name||'—',`PKR ${Number(r.monthly_fee).toLocaleString()}`,`PKR ${Number(r.paid).toLocaleString()}`,<strong className={pending>0?'fee-balance-pending':'fee-balance-paid'} key={`balance-${r.id}`}>PKR ${pending.toLocaleString()}</strong>,dueLabel,<span className={`fee-status ${status.kind}`} key={`status-${r.id}`}>{status.label}</span>,<div className="action-buttons"><button className="table-action" disabled={pending<=0} onClick={()=>{setError('');setAmount('');setSelected(r);}}>Pay</button>{reminder}</div>];

@@ -1,4 +1,4 @@
-# RSA LMS
+# LMS Rising Star Academy
 
 Responsive school management application with a React/Vite frontend, Express API, and MySQL database. The application provides separate Admin and Teacher sign-in roles.
 
@@ -11,7 +11,7 @@ Responsive school management application with a React/Vite frontend, Express API
 ## Project layout
 
 ```text
-RSA LMS/
+LMS Rising Star Academy/
 ├── backend/       Express API, database connection, and setup script
 ├── database/      MySQL schema
 └── frontend/      React and Vite application
@@ -26,7 +26,7 @@ If configuring another database, copy `backend/.env.example` to `backend/.env` a
 After configuring the environment, prepare the schema and initial accounts from PowerShell:
 
 ```powershell
-cd "C:\Users\Adeeb\Downloads\RSA LMS\backend"
+cd "C:\Users\Adeeb\Downloads\LMS-Rising-Star-Academy\backend"
 npm install
 node setup-database.js
 ```
@@ -110,14 +110,14 @@ curl.exe -i http://127.0.0.1:5000/api/health
 Run backend syntax checks and report PDF tests:
 
 ```powershell
-cd "C:\Users\Adeeb\Downloads\RSA LMS\backend"
+cd "C:\Users\Adeeb\Downloads\LMS-Rising-Star-Academy\backend"
 npm test
 ```
 
 Build the frontend for production:
 
 ```powershell
-cd "C:\Users\Adeeb\Downloads\RSA LMS\frontend"
+cd "C:\Users\Adeeb\Downloads\LMS-Rising-Star-Academy\frontend"
 npm run build
 ```
 

@@ -7,7 +7,7 @@
 .brand { height:82px; display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid var(--line); }
 .brand img { width:52px; height:52px; object-fit:contain; }
 .brand div { display:flex; flex-direction:column; min-width:0; }
-.brand strong { color:var(--navy); font-size:13px; white-space:nowrap; }
+.brand strong { color:var(--navy); font-size:11px; line-height:1.2; }
 .brand span { color:#8a94a6; font-size:10px; letter-spacing:2px; margin-top:3px; }
 .sidebar nav { padding:14px 10px; flex:1; overflow-y:auto; }
 .sidebar nav button,.logout { width:100%; height:42px; border:0; border-radius:8px; background:transparent; color:#5d6879; display:flex; align-items:center; gap:11px; padding:0 13px; margin:2px 0; text-align:left; }
