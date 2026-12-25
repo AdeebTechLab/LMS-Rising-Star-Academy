@@ -4,7 +4,7 @@ import {
   LayoutDashboard, School, Users, CalendarCheck, BookOpen, ClipboardList,
   GraduationCap, WalletCards, CircleDollarSign, FileBarChart,
   LogOut, Menu, X, Search, Plus, Save, MessageCircle, Download,
-  Bell, ChevronRight, TrendingUp, TrendingDown, MoreHorizontal, Eye, EyeOff, Pencil, Trash2
+  Bell, ChevronRight, TrendingUp, TrendingDown, MoreHorizontal, Eye, EyeOff, Pencil, Trash2, Key, Award
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import './App.css';
@@ -101,7 +101,7 @@ function resultWhatsAppButton(student,assessment,enabled=true) {
 }
 
 function emptyStudentForm() {
-  return { serial_number: '', roll_number: '', registration_number: '', name: '', father_name: '', guardian_phone: '', student_phone: '', gender: '', class_id: '', subject_ids: [], admission_date: '', address: '', status: 'active' };
+  return { serial_number: '', roll_number: '', registration_number: '', name: '', father_name: '', guardian_phone: '', student_phone: '', gender: '', class_id: '', subject_ids: [], admission_date: '', address: '', status: 'active', email: '', password: '' };
 }
 
 function App() {
@@ -143,14 +143,17 @@ function App() {
   const adminItems = [
     ['Dashboard', LayoutDashboard], ['Classes', School], ['Students', Users],
     ['Attendance', CalendarCheck], ['Subjects', BookOpen], ['Test', ClipboardList], ['Results', FileBarChart],
-    ['Teachers', GraduationCap], /* ['Fees', WalletCards], ['Income & Expenses', CircleDollarSign], */
+    ['Teachers', GraduationCap], ['Fees', WalletCards], ['Income & Expenses', CircleDollarSign],
     ['Report', FileBarChart]
   ];
   const teacherItems = [
     ['Dashboard', LayoutDashboard], ['My Classes', School], ['Upload Results', ClipboardList],
     ['My Results', FileBarChart], ['My Profile', Users]
   ];
-  const items = auth.user.role === 'admin' ? adminItems : teacherItems.filter(([label])=>label!=='Upload Results'||teacherCanUploadResults);
+  const studentItems = [
+    ['Dashboard', LayoutDashboard], ['My Attendance', CalendarCheck], ['My Fees', WalletCards], ['My Results', FileBarChart], ['My Profile', Users]
+  ];
+  const items = auth.user.role === 'admin' ? adminItems : auth.user.role === 'student' ? studentItems : teacherItems.filter(([label])=>label!=='Upload Results'||teacherCanUploadResults);
   const visiblePage=auth.user.role==='teacher'&&page==='Upload Results'&&!teacherCanUploadResults?'My Results':page;
 
   const logout = () => {
@@ -184,7 +187,7 @@ function App() {
       <main>
         <header className="topbar">
           <button className="menu-button" onClick={() => setSidebarOpen(true)}><Menu size={21}/></button>
-          <div className="page-title"><span>{auth.user.role === 'admin' ? 'Admin Panel' : 'Teacher Panel'}</span><strong>{visiblePage}</strong></div>
+          <div className="page-title"><span>{auth.user.role === 'admin' ? 'Admin Panel' : auth.user.role === 'student' ? 'Student Panel' : 'Teacher Panel'}</span><strong>{visiblePage}</strong></div>
           <div className="top-actions">
             <button className="icon-button"><Bell size={18}/><i /></button>
             <div className="user-profile"><div className="avatar">{displayUserName(auth.user.name)?.charAt(0) || 'U'}</div><span>{displayUserName(auth.user.name)}</span></div>
@@ -192,6 +195,14 @@ function App() {
         </header>
         <div className="content">
           {auth.user.role==='teacher'&&teacherResultsAccessError&&<div className="alert error" role="alert">{teacherResultsAccessError}</div>}
+          {auth.user.role==='student'&&<>
+            {visiblePage === 'Dashboard' && <StudentDashboard />}
+            {visiblePage === 'My Attendance' && <StudentAttendance />}
+            {visiblePage === 'My Fees' && <StudentFees />}
+            {visiblePage === 'My Results' && <StudentResults />}
+            {visiblePage === 'My Profile' && <StudentProfile user={auth.user} />}
+          </>}
+          {auth.user.role!=='student'&&<>
           {visiblePage === 'Dashboard' && <Dashboard role={auth.user.role} />}
           {visiblePage === 'Classes' && <Classes />}
           {visiblePage === 'Students' && <Students />}
@@ -200,13 +211,14 @@ function App() {
           {visiblePage === 'Test' && <Assessments />}
           {visiblePage === 'Results' && <TeacherResults adminView />}
           {visiblePage === 'Teachers' && <Teachers />}
-          {/* page === 'Fees' && <Fees /> */}
-          {/* visiblePage === 'Income & Expenses' && <FinancialManagement /> */}
+          {visiblePage === 'Fees' && <Fees />}
+          {visiblePage === 'Income & Expenses' && <FinancialManagement />}
           {visiblePage === 'Report' && <FinancialReports />}
           {visiblePage === 'My Classes' && <TeacherClasses />}
           {visiblePage === 'Upload Results' && <TeacherResults />}
           {visiblePage === 'My Results' && <TeacherMyResults />}
           {visiblePage === 'My Profile' && <Profile user={auth.user} onUserUpdated={updateAuthUser} />}
+          </>}
         </div>
       </main>
     </div>
@@ -295,7 +307,7 @@ function Dashboard({ role }) {
   const cards = [
     ['Total Students', data.students, Users, 'blue'], ['Total Classes', data.classes, School, 'purple'],
     ['Total Teachers', data.teachers, GraduationCap, 'orange'], ['Present Today', data.present_today, CalendarCheck, 'green'],
-    ['Absent Today', data.absent_today, Users, 'red'], /* ['Fee Collected', data.fees_received, WalletCards, 'teal'], */
+    ['Absent Today', data.absent_today, Users, 'red'], ['Fee Collected', data.fees_received, WalletCards, 'teal'],
   ];
   const chart = (data.monthlyFees || []).map((item, i) => ({ name:item.month_name, fees:Number(item.total), expenses:Number(data.monthlyExpenses?.[i]?.total || 0) }));
   return (
@@ -308,11 +320,11 @@ function Dashboard({ role }) {
         <section className="panel chart-panel"><div className="panel-head"><div><span>Financial overview</span><h3>Income & expenses</h3></div><select><option>Last 6 months</option></select></div>
           <ResponsiveContainer width="100%" height={260}><BarChart data={chart} barGap={8}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="name" axisLine={false} tickLine={false}/><YAxis axisLine={false} tickLine={false}/><Tooltip/><Bar dataKey="fees" fill="#3157d5" radius={[5,5,0,0]}/><Bar dataKey="expenses" fill="#f7a35c" radius={[5,5,0,0]}/></BarChart></ResponsiveContainer>
         </section>
-        {/* <section className="panel finance-panel"><div className="panel-head"><div><span>Financial summary</span><h3>Balance</h3></div></div>
+        <section className="panel finance-panel"><div className="panel-head"><div><span>Financial summary</span><h3>Balance</h3></div></div>
           <div className="balance"><span>Available Balance</span><strong>PKR {Number(data.available_balance).toLocaleString()}</strong></div>
           <div className="finance-line"><span><i className="dot green"/><b>Income</b></span><strong>PKR {Number(data.other_income).toLocaleString()}</strong></div>
           <div className="finance-line"><span><i className="dot orange"/><b>Total Expenses</b></span><strong>PKR {Number(data.expenses).toLocaleString()}</strong></div>
-        </section> */}
+        </section>
       </div>
       <section className="panel"><div className="panel-head"><div><span>Latest activity</span><h3>Recent student registrations</h3></div></div>
         <Table headers={['Student','Roll Number','Class','Registered']} rows={(data.recentStudents||[]).map(s=>[s.name,s.roll_number,s.class_name||'—',new Date(s.created_at).toLocaleDateString()])}/>
@@ -449,7 +461,7 @@ function Students(){
   };
   const editStudent=student=>{
     setEditing(student.id);setError('');
-    setForm({serial_number:student.serial_number||'',roll_number:student.roll_number||'',registration_number:student.registration_number||student.roll_number||'',name:student.name||'',father_name:student.father_name||'',guardian_phone:student.guardian_phone||'',student_phone:student.student_phone||'',gender:student.gender||'',class_id:student.class_id?String(student.class_id):'',subject_ids:(student.subject_ids||[]).map(Number),admission_date:student.admission_date?String(student.admission_date).slice(0,10):'',address:student.address||'',status:student.status||'active'});
+    setForm({serial_number:student.serial_number||'',roll_number:student.roll_number||'',registration_number:student.registration_number||student.roll_number||'',name:student.name||'',father_name:student.father_name||'',guardian_phone:student.guardian_phone||'',student_phone:student.student_phone||'',gender:student.gender||'',class_id:student.class_id?String(student.class_id):'',subject_ids:(student.subject_ids||[]).map(Number),admission_date:student.admission_date?String(student.admission_date).slice(0,10):'',address:student.address||'',status:student.status||'active',email:student.account_email||'',password:''});
     setOpen(true);
   };
   const closeForm=()=>{setOpen(false);setEditing(null);setError('');};
@@ -468,6 +480,27 @@ function Students(){
     try{await api.delete(`/students/${student.id}`);await load();setError('');}
     catch(e){setError(appError(e));}
   };
+  const [accountStudent,setAccountStudent]=useState(null);
+  const [accountForm,setAccountForm]=useState({email:'',password:''});
+  const [accountError,setAccountError]=useState('');
+  const [accountSaving,setAccountSaving]=useState(false);
+  const openAccountModal=student=>{
+    setAccountStudent(student);
+    setAccountForm({email:student.account_email||'',password:''});
+    setAccountError('');setAccountSaving(false);
+  };
+  const closeAccountModal=()=>{setAccountStudent(null);setAccountError('');};
+  const saveAccount=async e=>{
+    e.preventDefault();
+    if(accountSaving)return;
+    setAccountSaving(true);setAccountError('');
+    try{
+      await api.post(`/students/${accountStudent.id}/account`,accountForm);
+      closeAccountModal();
+      await load();
+    }catch(requestError){setAccountError(appError(requestError));}
+    finally{setAccountSaving(false);}
+  };
   const showFeeStatus=async student=>{
     setFeeStatusStudent(student);setFeeStatus(null);setFeeStatusError('');setFeeStatusLoading(true);
     try{const {data}=await api.get(`/students/${student.id}/fee-status`);setFeeStatus(data);}
@@ -481,17 +514,21 @@ function Students(){
   const allSubjectsSelected=assignedSubjects.length>0&&assignedSubjects.every(subject=>selectedSubjectIds.includes(Number(subject.id)));
   const toggleStudentSubject=subjectId=>setForm(current=>({...current,subject_ids:current.subject_ids.includes(subjectId)?current.subject_ids.filter(id=>id!==subjectId):[...current.subject_ids,subjectId]}));
   const toggleAllStudentSubjects=()=>setForm(current=>({...current,subject_ids:allSubjectsSelected?[]:assignedSubjects.map(subject=>Number(subject.id))}));
+  const editingStudent=editing?rows.find(row=>Number(row.id)===Number(editing)):null;
+  const hasAccount=Boolean(editingStudent?.account_username);
   const studentRows=rows.map(student=>{
     const statusLabel={active:'Active',inactive:'Inactive',completed:'Completed'}[student.status]||student.status;
     const studentSubjects=subjects.filter(subject=>(student.subject_ids||[]).map(Number).includes(Number(subject.id)));
     return [
-      <div className="student-name-cell" key={`name-${student.id}`}><span>{student.name?.charAt(0)?.toUpperCase()||'S'}</span><div><strong>{student.name}</strong><small>Roll {student.roll_number||'—'}</small></div></div>,
+      <div className="student-name-cell" key={`name-${student.id}`}><span>{student.name?.charAt(0)?.toUpperCase()||'S'}</span><div><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · Portal {student.account_username?'on':'off'}</small></div></div>,
       <div className="student-guardian-cell" key={`guardian-${student.id}`}><strong>{student.father_name||'—'}</strong><small>Guardian</small></div>,
       <span className="student-class-tag" key={`class-${student.id}`}>{student.class_name||'Not assigned'}</span>,
       studentSubjects.length?<div className="student-subject-tags" key={`subjects-${student.id}`}>{studentSubjects.map(subject=><span key={subject.id}>{subject.name}</span>)}</div>:<span className="student-subjects-empty" key={`subjects-${student.id}`}>No subjects selected</span>,
       <div className="student-contact-cell" key={`contact-${student.id}`}><span><small>Guardian</small>{student.guardian_phone||'—'}</span><span><small>Student</small>{student.student_phone||'—'}</span></div>,
       <span className={`student-status ${student.status||''}`} key={`status-${student.id}`}>{statusLabel}</span>,
       <div className="action-buttons student-actions" key={`actions-${student.id}`}>
+        <button className="table-action icon-only" title="Portal login account" aria-label={`Portal login for ${student.name}`} onClick={()=>openAccountModal(student)}><Key size={14}/></button>
+        <button className="table-action icon-only" title="Fee status" aria-label={`Fee status for ${student.name}`} onClick={()=>showFeeStatus(student)}><WalletCards size={14}/></button>
         <button className="table-action icon-only" title="Edit" aria-label={`Edit ${student.name}`} onClick={()=>editStudent(student)}><Pencil size={14}/></button>
         <button className="table-action danger icon-only" title="Delete permanently" aria-label={`Delete ${student.name} permanently`} onClick={()=>deleteStudent(student)}><Trash2 size={14}/></button>
       </div>
@@ -502,7 +539,7 @@ function Students(){
     {error&&!open&&<div className="alert error" role="alert">{error}</div>}
     <div className="student-overview">
       <div><span>Students in view</span><strong>{rows.length}</strong><small>{visibleStatus==='all'?'All statuses':`${visibleStatus.charAt(0).toUpperCase()+visibleStatus.slice(1)} students`}</small></div>
-      {/* <div><span>Monthly fees in view</span><strong>PKR {totalMonthlyFees.toLocaleString()}</strong><small>Total from the records currently shown</small></div> */}
+      <div><span>Monthly fees in view</span><strong>PKR {totalMonthlyFees.toLocaleString()}</strong><small>Total from the records currently shown</small></div>
     </div>
     <form className="student-toolbar" onSubmit={e=>{e.preventDefault();load(statusFilter,search);}}>
       <label className="student-search"><Search size={17}/><input type="search" aria-label="Search students" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Name, roll, guardian, phone, or class"/></label>
@@ -511,6 +548,24 @@ function Students(){
       {(search||statusFilter!=='')&&<button className="secondary" type="button" disabled={loading} onClick={()=>{setSearch('');setStatusFilter('');load('','');}}>Reset</button>}
     </form>
     {feeStatusStudent&&<FeeStatusModal student={feeStatusStudent} data={feeStatus} loading={feeStatusLoading} error={feeStatusError} onClose={()=>{setFeeStatusStudent(null);setFeeStatus(null);setFeeStatusError('');}}/>}
+    {accountStudent&&<div className="modal-backdrop"><form className="modal" onSubmit={saveAccount}>
+      <div className="modal-head"><h3>Portal Login — {accountStudent.name}</h3><button type="button" onClick={closeAccountModal}><X size={18}/></button></div>
+      <div className="form-grid">
+        {accountError&&<div className="full-field alert error" role="alert">{accountError}</div>}
+        <div className="full-field student-account-section">
+          <strong>{accountStudent.account_username?'Account active':'No portal account yet'}</strong>
+          <p>{accountStudent.account_username
+            ? `Username: ${accountStudent.account_username} · Email: ${accountStudent.account_email||'not set'}`
+            : 'Enter an email and password to create the student portal login.'}</p>
+        </div>
+        <label>Email<input type="email" value={accountForm.email} onChange={e=>setAccountForm({...accountForm,email:e.target.value})} required={!accountStudent.account_username} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
+        <label>Password<input type="password" value={accountForm.password} onChange={e=>setAccountForm({...accountForm,password:e.target.value})} required maxLength={72} placeholder="Enter password" autoComplete="new-password"/></label>
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="secondary" onClick={closeAccountModal} disabled={accountSaving}>Cancel</button>
+        <button className="primary" disabled={accountSaving}>{accountSaving?'Saving...':'Save'}</button>
+      </div>
+    </form></div>}
     {open&&<FormModal title={editing?'Edit Student':'Register Student'} onClose={closeForm} onSubmit={submit}>
       {error&&<div className="full-field alert error" role="alert">{error}</div>}
       <label>Roll Number<input value={form.roll_number} onChange={e=>setForm({...form,roll_number:e.target.value})}/></label>
@@ -527,6 +582,14 @@ function Students(){
       <label>Status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option value="active">Active</option><option value="inactive">Inactive</option><option value="completed">Completed</option></select></label>
       <label>Admission Date<input type="date" value={form.admission_date} onChange={e=>setForm({...form,admission_date:e.target.value})}/></label>
       <label className="full-field">Address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
+      <div className="full-field student-account-section">
+        <strong>Portal Login</strong>
+        <p>{hasAccount
+          ? `Signed in with ${editingStudent.account_email||editingStudent.account_username}. Leave password blank to keep it unchanged.`
+          : 'Email and password create the student portal sign-in (attendance and results).'}</p>
+      </div>
+      <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required={!hasAccount} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
+      <label>{hasAccount?'New Password (optional)':'Portal Password'}<input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} required={!hasAccount} maxLength={72} placeholder={hasAccount?'Leave blank to keep current':'Enter password'} autoComplete="new-password"/></label>
     </FormModal>}
     <section className="panel student-directory">
       <div className="student-directory-head"><div><span>Student directory</span><h3>Enrolled students</h3></div><span>{rows.length} record{rows.length===1?'':'s'}{loading?' · Updating':''}</span></div>
@@ -1546,6 +1609,252 @@ function Profile({user,onUserUpdated}){
       <label>Phone<input value={form.phone} onChange={event=>setForm(current=>({...current,phone:event.target.value}))} maxLength={30}/></label>
       <label className="full-field">Address<input value={form.address} onChange={event=>setForm(current=>({...current,address:event.target.value}))} maxLength={1000}/></label>
     </FormModal>}
+  </>;
+}
+
+function StudentDashboard(){
+  const [profile,setProfile]=useState(null);
+  const [attendance,setAttendance]=useState(null);
+  const [results,setResults]=useState(null);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    Promise.all([api.get('/student/profile'),api.get('/student/attendance'),api.get('/student/results')])
+      .then(([profileResponse,attendanceResponse,resultsResponse])=>{
+        if(!active)return;
+        setProfile(profileResponse.data);
+        setAttendance(attendanceResponse.data);
+        setResults(resultsResponse.data);
+      })
+      .catch(requestError=>{if(active)setError(appError(requestError));});
+    return()=>{active=false;};
+  },[]);
+  if(error)return <div className="alert error" role="alert">{error}</div>;
+  if(!profile||!attendance||!results)return <Loading/>;
+  const cards=[
+    ['Attendance',attendance.summary.total?`${attendance.summary.percentage}%`:'—',CalendarCheck,'green'],
+    ['Present days',attendance.summary.present,Users,'blue'],
+    ['Published tests',results.summary.tests,FileBarChart,'purple'],
+    ['Average marks',results.summary.average!==null?`${results.summary.average}%`:'—',Award,'orange']
+  ];
+  const recentAttendance=attendance.records.slice(0,5);
+  const latestResults=results.results.slice(0,5);
+  return <>
+    <div className="welcome-row"><div><span>Student Portal</span><h1>Welcome, {profile.name}</h1><p>Class {profile.class_name||'—'}{profile.section?` - ${profile.section}`:''} · Roll {profile.roll_number||'—'}</p></div></div>
+    <div className="stat-grid student-stat-grid">
+      {cards.map(([title,value,Icon,color])=><div className="stat-card" key={title}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{value}</strong></div></div>)}
+    </div>
+    <div className="dashboard-grid">
+      <section className="panel">
+        <div className="panel-head"><div><span>Attendance</span><h3>Recent days</h3></div></div>
+        {recentAttendance.length?<Table headers={['Date','Status']} rows={recentAttendance.map(record=>[
+          record.attendance_date,
+          <span className={`student-status-chip ${record.status}`} key={record.attendance_date}>{record.status.charAt(0).toUpperCase()+record.status.slice(1)}</span>
+        ])}/>:<div className="student-empty">No attendance has been marked yet.</div>}
+      </section>
+      <section className="panel">
+        <div className="panel-head"><div><span>Results</span><h3>Latest published tests</h3></div></div>
+        {latestResults.length?<Table headers={['Test','Marks']} rows={latestResults.map(result=>[
+          <div className="result-student-cell" key={result.id}><strong>{result.assessment_name}</strong><small>{result.subject_name}</small></div>,
+          <strong key={`marks-${result.id}`}>{Number(result.obtained_marks)}/{Number(result.total_marks)}</strong>
+        ])}/>:<div className="student-empty">No published results yet.</div>}
+      </section>
+    </div>
+  </>;
+}
+
+function StudentAttendance(){
+  const [data,setData]=useState(null);
+  const [month,setMonth]=useState('');
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  const load=useCallback(async signal=>{
+    setLoading(true);setError('');
+    try{
+      const {data:response}=await api.get('/student/attendance',{params:month?{month}:undefined,signal});
+      if(!signal.aborted)setData(response);
+    }catch(requestError){
+      if(!axios.isCancel(requestError)){setData(null);setError(appError(requestError));}
+    }finally{if(!signal.aborted)setLoading(false);}
+  },[month]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    load(controller.signal);
+    return()=>controller.abort();
+  },[load]);
+  const summary=data?.summary;
+  const records=data?.records||[];
+  return <>
+    <div className="welcome-row"><div><span>Student Portal</span><h1>My Attendance</h1><p>{data?.student?`Attendance for ${data.student.name} · Roll ${data.student.roll_number||'—'}`:'Your attendance record'}</p></div>
+      <label className="student-month-filter"><span>Month</span><input type="month" aria-label="Filter attendance by month" value={month} onChange={e=>setMonth(e.target.value)}/></label>
+    </div>
+    {error&&<div className="alert error" role="alert">{error}</div>}
+    {loading&&!data?<Loading/>:<>
+      <div className="attendance-summary student-attendance-summary">
+        {[['Total marked',summary?.total??0,'total'],['Present',summary?.present??0,'present'],['Absent',summary?.absent??0,'absent'],['Leave',summary?.leave??0,'leave'],['Present %',summary?.percentage!==null&&summary?.percentage!==undefined?`${summary.percentage}%`:'—','unmarked']].map(([label,value,tone])=><div className={`attendance-stat ${tone}`} key={tone}><span>{label}</span><strong>{value}</strong></div>)}
+      </div>
+      <section className="panel attendance-panel">
+        <div className="attendance-table-head">
+          <div><span>My record</span><h3>{month?`Attendance for ${month}`:'All attendance'}</h3></div>
+          <div className="attendance-roster-tools"><span>{records.length} day{records.length===1?'':'s'}</span></div>
+        </div>
+        {!records.length?<div className="attendance-empty">No attendance records{month?' for this month':''} yet.</div>
+          :<Table headers={['Date','Status']} rows={records.map(record=>[
+            record.attendance_date,
+            <span className={`student-status-chip ${record.status}`} key={record.attendance_date}>{record.status.charAt(0).toUpperCase()+record.status.slice(1)}</span>
+          ])}/>}
+      </section>
+    </>}
+  </>;
+}
+
+function StudentFees(){
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let active=true;
+    api.get('/student/fees')
+      .then(response=>{if(active)setData(response.data);})
+      .catch(requestError=>{if(active)setError(appError(requestError));})
+      .finally(()=>{if(active)setLoading(false);});
+    return()=>{active=false;};
+  },[]);
+  if(error)return <div className="alert error" role="alert">{error}</div>;
+  if(loading&&!data)return <Loading/>;
+  const money=value=>`PKR ${Number(value||0).toLocaleString()}`;
+  const formatDate=value=>value?new Date(`${String(value).slice(0,10)}T00:00:00`).toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'}):'—';
+  const payments=data?.payments||[];
+  const cards=[
+    ['Monthly fee',money(data?.monthly_fee),WalletCards,'blue'],
+    ['Paid this month',money(data?.paid_this_month),CircleDollarSign,'green'],
+    ['Pending this month',money(data?.pending_this_month),TrendingDown,'orange'],
+    ['Total paid',money(data?.total_paid),Award,'purple']
+  ];
+  return <>
+    <div className="welcome-row"><div><span>Student Portal</span><h1>My Fees</h1><p>Payments made and dues for the current month</p></div></div>
+    <div className="stat-grid student-stat-grid">
+      {cards.map(([title,value,Icon,color])=><div className="stat-card" key={title}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{value}</strong></div></div>)}
+    </div>
+    <section className="panel">
+      <div className="panel-head"><div><span>Payments</span><h3>Payment history</h3></div><span>{payments.length} payment{payments.length===1?'':'s'}{data?.last_payment_date?` · Last on ${formatDate(data.last_payment_date)}`:''}</span></div>
+      {payments.length?<Table headers={['Payment date','For month','Amount','Method','Receipt']} rows={payments.map((payment,index)=>[
+        formatDate(payment.payment_date),
+        payment.month||'—',
+        <strong key={`fee-amount-${index}`}>{money(payment.amount)}</strong>,
+        payment.payment_method||'—',
+        payment.receipt_number||'—'
+      ])}/>:<div className="student-empty">No fee payments recorded yet.</div>}
+    </section>
+  </>;
+}
+
+function StudentResults(){
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    let active=true;
+    api.get('/student/results')
+      .then(response=>{if(active)setData(response.data);})
+      .catch(requestError=>{if(active)setError(appError(requestError));})
+      .finally(()=>{if(active)setLoading(false);});
+    return()=>{active=false;};
+  },[]);
+  if(error)return <div className="alert error" role="alert">{error}</div>;
+  if(loading&&!data)return <Loading/>;
+  const summary=data?.summary;
+  const results=data?.results||[];
+  return <>
+    <div className="welcome-row"><div><span>Student Portal</span><h1>My Results</h1><p>{data?.student?`Published test results for ${data.student.name} · Roll ${data.student.roll_number||'—'}`:'Your published test results'}</p></div></div>
+    <div className="stat-grid student-stat-grid">
+      {[['Tests taken',summary?.tests??0,ClipboardList,'blue'],['Average',summary?.average!==null&&summary?.average!==undefined?`${summary.average}%`:'—',TrendingUp,'green'],['Highest',summary?.highest!==null&&summary?.highest!==undefined?`${summary.highest}%`:'—',Award,'purple'],['Lowest',summary?.lowest!==null&&summary?.lowest!==undefined?`${summary.lowest}%`:'—',TrendingDown,'orange']].map(([title,value,Icon,color])=><div className="stat-card" key={title}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{value}</strong></div></div>)}
+    </div>
+    <section className="panel result-entry-panel">
+      <div className="result-entry-head"><div><span>Published results</span><h3>Subject-wise marks</h3></div><div className="result-entry-tools"><span>{results.length} test{results.length===1?'':'s'}</span></div></div>
+      {!results.length?<div className="result-empty">No published results yet. Results appear here once your teachers publish them.</div>
+        :<Table headers={['Subject','Test','Exam Date','Marks','Total','Percentage']} rows={results.map(result=>[
+          <strong key={`subject-${result.id}`}>{result.subject_name}</strong>,
+          <div className="result-student-cell" key={`test-${result.id}`}><strong>{result.assessment_name}</strong><small>Uploaded {result.uploaded_at||'—'}</small></div>,
+          result.examination_date||'Not scheduled',
+          <strong key={`marks-${result.id}`}>{Number(result.obtained_marks)}</strong>,
+          Number(result.total_marks),
+          <span className={`student-percentage-chip ${result.percentage>=50?'pass':'low'}`} key={`pct-${result.id}`}>{result.percentage}%</span>
+        ])}/>}
+    </section>
+  </>;
+}
+
+function StudentProfile({user}){
+  const [profile,setProfile]=useState(null);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    api.get('/student/profile')
+      .then(response=>{if(active)setProfile(response.data);})
+      .catch(requestError=>{if(active)setError(appError(requestError));})
+      .finally(()=>{if(active)setLoading(false);});
+    return()=>{active=false;};
+  },[]);
+  if(error)return <div className="alert error" role="alert">{error}</div>;
+  if(loading&&!profile)return <Loading/>;
+  const name=displayUserName(profile?.name||user.name);
+  const subjects=profile?.subjects||[];
+  const formatDate=value=>value?new Date(`${String(value).slice(0,10)}T00:00:00`).toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'}):'—';
+  const joinedOn=profile?.class_joined_on||(profile?.admission_date?String(profile.admission_date).slice(0,10):null);
+  const statusLabel={active:'Active',inactive:'Inactive',completed:'Completed'}[profile?.status]||profile?.status||'Active';
+  const details=[
+    ['Class',`${profile?.class_name||'—'}${profile?.section?` · ${profile.section}`:''}`],
+    ['Roll number',profile?.roll_number],
+    ['Registration number',profile?.registration_number],
+    ['Serial number',profile?.serial_number],
+    ['Date of birth',formatDate(profile?.date_of_birth)],
+    ['Gender',profile?.gender||'—'],
+    ['Father / guardian',profile?.father_name],
+    ['Guardian phone',profile?.guardian_phone],
+    ['Student phone',profile?.student_phone],
+    ['Email',profile?.email],
+    ['Username',profile?.username],
+    ['Admission date',formatDate(profile?.admission_date)],
+    ['Address',profile?.address||'—','profile-address']
+  ];
+  return <>
+    <div className="welcome-row"><div><span>Student Portal</span><h1>My Profile</h1><p>Your class, courses, and account details</p></div></div>
+    <section className="panel profile-card profile-details-card">
+      <div className="profile-hero">
+        <div className="profile-avatar">{name?.charAt(0)||'S'}</div>
+        <div className="profile-hero-copy">
+          <span className="profile-eyebrow">STUDENT PROFILE</span>
+          <h2>{name}</h2>
+          <p>{`Class ${profile?.class_name||'—'}${profile?.section?` · Section ${profile.section}`:''} · Roll ${profile?.roll_number||'—'}`}</p>
+        </div>
+        <div className="profile-hero-meta">
+          <span className={`student-status ${profile?.status||'active'}`}>{statusLabel}</span>
+          <div className="profile-hero-meta-item"><span>ENROLLED SINCE</span><strong>{formatDate(joinedOn)}</strong></div>
+        </div>
+      </div>
+      <div className="profile-section-heading"><div><h3>Class & courses</h3><p>Subjects you are enrolled in with the date you joined</p></div><span className="profile-course-count">{subjects.length} course{subjects.length===1?'':'s'}</span></div>
+      <div className="profile-academic-grid">
+        <div className="profile-class-card">
+          <div className="profile-course-icon"><GraduationCap size={20}/></div>
+          <div className="profile-course-copy"><span>CLASS</span><strong>{profile?.class_name||'—'}{profile?.section?` · ${profile.section}`:''}</strong><small>Enrolled since {formatDate(joinedOn)}</small></div>
+        </div>
+        {subjects.map(subject=>(
+          <div className="profile-course-card" key={subject.id}>
+            <div className="profile-course-icon"><BookOpen size={18}/></div>
+            <div className="profile-course-copy"><strong>{subject.name}</strong><span>{subject.code||'Course'}</span><small>Joined {formatDate(joinedOn)}</small></div>
+          </div>
+        ))}
+      </div>
+      {!subjects.length&&<div className="student-empty">No courses assigned yet.</div>}
+    </section>
+    <section className="panel profile-card profile-details-card">
+      <div className="profile-section-heading"><div><h3>Personal information</h3><p>Details from your school record</p></div></div>
+      <div className="profile-info-list">
+        {details.map(([label,value,extra])=><div className={`profile-info-row${extra?` ${extra}`:''}`} key={label}><span>{label}</span><strong>{value||'—'}</strong></div>)}
+      </div>
+    </section>
   </>;
 }
 

@@ -28,7 +28,7 @@ async function main() {
     try {
       await connection.query(statement);
     } catch (error) {
-      if (error.code !== 'ER_TABLE_EXISTS_ERROR') throw error;
+      if (error.code !== 'ER_TABLE_EXISTS_ERROR' && error.code !== 'ER_DUP_ENTRY') throw error;
     }
   }
 
@@ -42,7 +42,14 @@ async function main() {
     await connection.query('ALTER TABLE attendance ADD COLUMN marked_at DATETIME NULL DEFAULT NULL');
   }
 
-  await connection.query("INSERT IGNORE INTO roles(name) VALUES ('admin'), ('teacher')");
+  const [studentUserColumns] = await connection.query("SHOW COLUMNS FROM students LIKE 'user_id'");
+  if (!studentUserColumns.length) {
+    await connection.query('ALTER TABLE students ADD COLUMN user_id INT NULL');
+    await connection.query('ALTER TABLE students ADD UNIQUE KEY uq_students_user_id (user_id)');
+    await connection.query('ALTER TABLE students ADD CONSTRAINT fk_students_user FOREIGN KEY (user_id) REFERENCES users(id)');
+  }
+
+  await connection.query("INSERT IGNORE INTO roles(name) VALUES ('admin'), ('teacher'), ('student')");
   await connection.query("INSERT IGNORE INTO academic_sessions(name, is_current) VALUES ('2026-2027', TRUE)");
 
   const [roleRows] = await connection.query("SELECT id, name FROM roles");

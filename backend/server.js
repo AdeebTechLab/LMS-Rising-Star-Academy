@@ -33,6 +33,51 @@ function isValidAccountPassword(password) {
   return typeof password==='string'&&password.length>=12&&Buffer.byteLength(password,'utf8')<=72;
 }
 
+function isValidStudentEmail(email) {
+  return typeof email==='string'&&email.length<=150&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+async function studentEmailTaken(connection, email, excludeUserId) {
+  const [rows] = await connection.execute('SELECT id FROM users WHERE LOWER(email)=? AND id<>? LIMIT 1', [email, excludeUserId || 0]);
+  return rows.length > 0;
+}
+
+async function uniqueStudentUsername(connection, email, excludeUserId) {
+  const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 90) || 'student';
+  const root = base.length >= 3 ? base : `${base}${Date.now().toString().slice(-6)}`;
+  let candidate = root.slice(0, 100);
+  for (let suffix = 2; suffix < 500; suffix++) {
+    const [rows] = await connection.execute('SELECT id FROM users WHERE username=? AND id<>? LIMIT 1', [candidate, excludeUserId || 0]);
+    if (!rows.length) return candidate;
+    candidate = `${root.slice(0, 95)}-${suffix}`;
+  }
+  throw new Error('Unable to allocate a unique username');
+}
+
+async function createStudentUser(connection, { email, password, fullName }) {
+  const [roles] = await connection.execute("SELECT id FROM roles WHERE name='student' LIMIT 1");
+  if (!roles.length) throw new Error('Student role is not configured');
+  const username = await uniqueStudentUsername(connection, email);
+  const [user] = await connection.execute(
+    'INSERT INTO users(role_id,username,password_hash,full_name,email,active) VALUES (?,?,?,?,?,TRUE)',
+    [roles[0].id, username, await bcrypt.hash(password, 12), fullName, email]
+  );
+  return { userId: user.insertId, username };
+}
+
+async function findStudentForUser(executor, userId) {
+  const [rows] = await executor.execute(`
+    SELECT s.id,s.serial_number,s.roll_number,s.registration_number,s.name,s.father_name,s.gender,
+      s.date_of_birth,s.admission_date,s.address,s.status,s.guardian_phone,s.student_phone,s.monthly_fee,
+      c.id class_id,c.name class_name,c.section,u.username,u.email
+    FROM students s
+    LEFT JOIN classes c ON c.id=s.class_id
+    JOIN users u ON u.id=s.user_id
+    WHERE s.user_id=? AND u.active=TRUE
+    LIMIT 1`, [userId]);
+  return rows[0] || null;
+}
+
 async function teacherMayUseAssessment(executor, userId, classId, subjectId) {
   const [rows] = await executor.execute(`
     SELECT t.id
@@ -124,6 +169,7 @@ app.post('/api/auth/login', async (req, res, next) => {
 
 app.post('/api/auth/change-password', authenticate, async (req, res, next) => {
   try {
+    if (req.user.role === 'student') return res.status(403).json({ message: 'Students cannot change their own password. Ask the admin to update it.' });
     const { currentPassword, newPassword } = req.body;
     if (!newPassword || newPassword.length < 8) return res.status(400).json({ message: 'New password must be at least 8 characters' });
     const [rows] = await db.execute('SELECT password_hash FROM users WHERE id=?', [req.user.id]);
@@ -131,6 +177,117 @@ app.post('/api/auth/change-password', authenticate, async (req, res, next) => {
     await db.execute('UPDATE users SET password_hash=? WHERE id=?', [await bcrypt.hash(newPassword, 12), req.user.id]);
     res.json({ message: 'Password changed successfully' });
   } catch (error) { next(error); }
+});
+
+app.get('/api/student/profile', authenticate, authorize('student'), async (req,res,next)=>{
+  try{
+    const student=await findStudentForUser(db,req.user.id);
+    if(!student) return res.status(404).json({message:'Student profile not found'});
+    const [subjects]=await db.execute(`SELECT sub.id,sub.name,sub.code
+      FROM student_subjects ss JOIN subjects sub ON sub.id=ss.subject_id
+      WHERE ss.student_id=? ORDER BY sub.name`,[student.id]);
+    let classJoinedOn=null;
+    if(student.class_id){
+      const [history]=await db.execute(`SELECT DATE_FORMAT(MIN(changed_at),'%Y-%m-%d') joined_on
+        FROM student_class_history WHERE student_id=? AND class_id=?`,[student.id,student.class_id]);
+      classJoinedOn=history[0]?.joined_on||null;
+    }
+    const joinedOn=classJoinedOn||(student.admission_date?String(student.admission_date).slice(0,10):null);
+    res.json({...student,subjects,class_joined_on:joinedOn});
+  }catch(error){next(error);}
+});
+
+app.get('/api/student/fees', authenticate, authorize('student'), async (req,res,next)=>{
+  try{
+    const student=await findStudentForUser(db,req.user.id);
+    if(!student) return res.status(404).json({message:'Student profile not found'});
+    const [ownStructure]=await db.execute('SELECT monthly_fee FROM fee_structures WHERE student_id=?',[student.id]);
+    const [classStructure]=student.class_id
+      ?await db.execute('SELECT monthly_fee FROM fee_structures WHERE class_id=?',[student.class_id])
+      :[[]];
+    const monthlyFee=Number(ownStructure[0]?.monthly_fee??classStructure[0]?.monthly_fee??student.monthly_fee??0);
+    const [payments]=await db.execute(`SELECT DATE_FORMAT(payment_date,'%Y-%m-%d') payment_date,amount,month,payment_method,receipt_number
+      FROM fee_payments WHERE student_id=? ORDER BY payment_date DESC,id DESC`,[student.id]);
+    const billingMonth=new Date().toISOString().slice(0,7);
+    const totalPaid=payments.reduce((sum,payment)=>sum+Number(payment.amount),0);
+    const paidThisMonth=payments
+      .filter(payment=>String(payment.payment_date).slice(0,7)===billingMonth)
+      .reduce((sum,payment)=>sum+Number(payment.amount),0);
+    res.json({
+      monthly_fee:monthlyFee,
+      total_paid:totalPaid,
+      paid_this_month:paidThisMonth,
+      pending_this_month:Math.max(0,monthlyFee-paidThisMonth),
+      payment_count:payments.length,
+      last_payment_date:payments[0]?.payment_date||null,
+      billing_month:billingMonth,
+      payments
+    });
+  }catch(error){next(error);}
+});
+
+app.get('/api/student/attendance', authenticate, authorize('student'), async (req,res,next)=>{
+  try{
+    const student=await findStudentForUser(db,req.user.id);
+    if(!student) return res.status(404).json({message:'Student profile not found'});
+    const requestedMonth=typeof req.query.month==='string'?req.query.month:'';
+    const monthFilter=/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth);
+    let sql=`SELECT DATE_FORMAT(attendance_date,'%Y-%m-%d') attendance_date,status,
+      DATE_FORMAT(marked_at,'%Y-%m-%d %h:%i %p') marked_at
+      FROM attendance WHERE student_id=?`;
+    const params=[student.id];
+    if(monthFilter){
+      const [year,month]=requestedMonth.split('-').map(Number);
+      const nextMonth=month===12?`${year+1}-01-01`:`${year}-${String(month+1).padStart(2,'0')}-01`;
+      sql+=' AND attendance_date>=? AND attendance_date<?';
+      params.push(`${requestedMonth}-01`,nextMonth);
+    }
+    sql+=' ORDER BY attendance_date DESC,id DESC';
+    const [records]=await db.execute(sql,params);
+    const summary={
+      present:records.filter(record=>record.status==='present').length,
+      absent:records.filter(record=>record.status==='absent').length,
+      leave:records.filter(record=>record.status==='leave').length,
+      total:records.length
+    };
+    summary.percentage=summary.total?Math.round((100*summary.present/summary.total)*10)/10:null;
+    res.json({
+      student:{name:student.name,roll_number:student.roll_number,class_name:student.class_name,section:student.section},
+      summary,records
+    });
+  }catch(error){next(error);}
+});
+
+app.get('/api/student/results', authenticate, authorize('student'), async (req,res,next)=>{
+  try{
+    const student=await findStudentForUser(db,req.user.id);
+    if(!student) return res.status(404).json({message:'Student profile not found'});
+    const [rows]=await db.execute(`
+      SELECT r.id,a.id assessment_id,a.name assessment_name,a.examination_date,a.total_marks,
+        sub.name subject_name,r.obtained_marks,
+        DATE_FORMAT(r.uploaded_at,'%Y-%m-%d %h:%i %p') uploaded_at
+      FROM results r
+      JOIN assessments a ON a.id=r.assessment_id
+      JOIN subjects sub ON sub.id=a.subject_id
+      WHERE r.student_id=? AND a.status='published'
+      ORDER BY a.examination_date DESC,a.id DESC`,[student.id]);
+    const results=rows.map(row=>({
+      ...row,
+      examination_date:row.examination_date?String(row.examination_date).slice(0,10):null,
+      percentage:Math.round((100*Number(row.obtained_marks)/Number(row.total_marks))*10)/10
+    }));
+    const percentages=results.map(row=>row.percentage);
+    res.json({
+      student:{name:student.name,roll_number:student.roll_number,class_name:student.class_name,section:student.section},
+      summary:{
+        tests:results.length,
+        average:percentages.length?Math.round((percentages.reduce((sum,value)=>sum+value,0)/percentages.length)*10)/10:null,
+        highest:percentages.length?Math.max(...percentages):null,
+        lowest:percentages.length?Math.min(...percentages):null
+      },
+      results
+    });
+  }catch(error){next(error);}
 });
 
 app.get('/api/dashboard', authenticate, authorize('admin'), async (req, res, next) => {
@@ -246,8 +403,9 @@ app.delete('/api/classes/:id', authenticate, authorize('admin'), async (req, res
 app.get('/api/students', authenticate, authorize('admin'), async (req, res, next) => {
   try {
     let sql = `SELECT s.*, c.name AS class_name,
+      u.username account_username, u.email account_email,
       (SELECT JSON_ARRAYAGG(ss.subject_id) FROM student_subjects ss WHERE ss.student_id=s.id) AS subject_ids
-      FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE 1=1`;
+      FROM students s LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id WHERE 1=1`;
     const params = [];
     if (req.query.classId) { sql += ' AND s.class_id=?'; params.push(req.query.classId); }
     if (req.query.status) {
@@ -286,6 +444,11 @@ app.post('/api/students', authenticate, authorize('admin'), async (req, res, nex
   const s=req.body;
   const status=s.status||'active';
   if(!['active','inactive','completed'].includes(status)) return res.status(400).json({message:'Student status must be active, inactive, or completed'});
+  const email=typeof s.email==='string'?s.email.trim().toLowerCase():'';
+  const password=typeof s.password==='string'?s.password:'';
+  if(!isValidStudentEmail(email)) return res.status(400).json({message:'Enter a valid student email address'});
+  if(!password) return res.status(400).json({message:'Portal password is required'});
+  if(Buffer.byteLength(password,'utf8')>72) return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
   const requestedSubjects=s.subject_ids??[];
   if(!Array.isArray(requestedSubjects)) return res.status(400).json({message:'Student subjects must be a list'});
   const subjectIds=[...new Set(requestedSubjects.map(Number))];
@@ -305,8 +468,13 @@ app.post('/api/students', authenticate, authorize('admin'), async (req, res, nex
         return res.status(400).json({message:'Every selected subject must be assigned to the selected class'});
       }
     }
-    const [result] = await connection.execute(`INSERT INTO students(serial_number,roll_number,registration_number,name,father_name,guardian_phone,student_phone,date_of_birth,gender,class_id,admission_date,address,monthly_fee,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [s.serial_number,s.roll_number,s.registration_number,s.name,s.father_name,s.guardian_phone,s.student_phone,s.date_of_birth||null,s.gender,s.class_id||null,s.admission_date||null,s.address,s.monthly_fee||0,status]);
+    if(await studentEmailTaken(connection,email)){
+      await connection.rollback();
+      return res.status(409).json({message:'An account with that email already exists'});
+    }
+    const {userId}=await createStudentUser(connection,{email,password,fullName:s.name});
+    const [result] = await connection.execute(`INSERT INTO students(user_id,serial_number,roll_number,registration_number,name,father_name,guardian_phone,student_phone,date_of_birth,gender,class_id,admission_date,address,monthly_fee,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [userId,s.serial_number,s.roll_number,s.registration_number,s.name,s.father_name||'',s.guardian_phone||'',s.student_phone||'',s.date_of_birth||null,s.gender||'',s.class_id||null,s.admission_date||null,s.address||'',s.monthly_fee||0,status]);
     if (s.class_id) await connection.execute('INSERT INTO student_class_history(student_id,class_id) VALUES (?,?)',[result.insertId,s.class_id]);
     for(const subjectId of subjectIds) await connection.execute('INSERT INTO student_subjects(student_id,subject_id) VALUES (?,?)',[result.insertId,subjectId]);
     await connection.commit();
@@ -323,11 +491,45 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
     if(!Array.isArray(requestedSubjects)) return res.status(400).json({message:'Student subjects must be a list'});
     const subjectIds=[...new Set(requestedSubjects.map(Number))];
     if(subjectIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid subjects'});
+    const email=typeof s.email==='string'?s.email.trim().toLowerCase():'';
+    const password=typeof s.password==='string'?s.password:'';
     await connection.beginTransaction();
-    const [existing]=await connection.execute('SELECT id FROM students WHERE id=?',[req.params.id]);
+    const [existing]=await connection.execute('SELECT id,user_id FROM students WHERE id=?',[req.params.id]);
     if(!existing.length){
       await connection.rollback();
       return res.status(404).json({message:'Student not found'});
+    }
+    const linkedUserId=existing[0].user_id?Number(existing[0].user_id):null;
+    if(!linkedUserId){
+      if(!isValidStudentEmail(email)){
+        await connection.rollback();
+        return res.status(400).json({message:'Enter a valid student email address'});
+      }
+      if(!password){
+        await connection.rollback();
+        return res.status(400).json({message:'Portal password is required'});
+      }
+      if(Buffer.byteLength(password,'utf8')>72){
+        await connection.rollback();
+        return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
+      }
+      if(await studentEmailTaken(connection,email)){
+        await connection.rollback();
+        return res.status(409).json({message:'An account with that email already exists'});
+      }
+    }else{
+      if(email&&!isValidStudentEmail(email)){
+        await connection.rollback();
+        return res.status(400).json({message:'Enter a valid student email address'});
+      }
+      if(password&&Buffer.byteLength(password,'utf8')>72){
+        await connection.rollback();
+        return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
+      }
+      if(email&&await studentEmailTaken(connection,email,linkedUserId)){
+        await connection.rollback();
+        return res.status(409).json({message:'An account with that email already exists'});
+      }
     }
     if(subjectIds.length){
       if(!s.class_id){
@@ -341,8 +543,16 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
         return res.status(400).json({message:'Every selected subject must be assigned to the selected class'});
       }
     }
-    await connection.execute(`UPDATE students SET serial_number=?,roll_number=?,registration_number=?,name=?,father_name=?,guardian_phone=?,student_phone=?,gender=?,class_id=?,admission_date=?,address=?,status=? WHERE id=?`,
-      [s.serial_number,s.roll_number,s.registration_number,s.name,s.father_name,s.guardian_phone,s.student_phone,s.gender,s.class_id||null,s.admission_date||null,s.address,status,req.params.id]);
+    let accountUserId=linkedUserId;
+    if(!linkedUserId){
+      const created=await createStudentUser(connection,{email,password,fullName:s.name});
+      accountUserId=created.userId;
+    }else{
+      if(password) await connection.execute('UPDATE users SET password_hash=? WHERE id=?',[await bcrypt.hash(password,12),linkedUserId]);
+      await connection.execute('UPDATE users SET email=?,full_name=?,active=TRUE WHERE id=?',[email||null,s.name,linkedUserId]);
+    }
+    await connection.execute(`UPDATE students SET user_id=?,serial_number=?,roll_number=?,registration_number=?,name=?,father_name=?,guardian_phone=?,student_phone=?,gender=?,class_id=?,admission_date=?,address=?,status=? WHERE id=?`,
+      [accountUserId,s.serial_number,s.roll_number,s.registration_number,s.name,s.father_name||'',s.guardian_phone||'',s.student_phone||'',s.gender||'',s.class_id||null,s.admission_date||null,s.address||'',status,req.params.id]);
     if (s.class_id) await connection.execute('INSERT IGNORE INTO student_class_history(student_id,class_id) VALUES (?,?)',[req.params.id,s.class_id]);
     await connection.execute('DELETE FROM student_subjects WHERE student_id=?',[req.params.id]);
     for(const subjectId of subjectIds) await connection.execute('INSERT INTO student_subjects(student_id,subject_id) VALUES (?,?)',[req.params.id,subjectId]);
@@ -355,10 +565,13 @@ app.delete('/api/students/:id', authenticate, authorize('admin'), async (req, re
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
-    const [students] = await connection.execute('SELECT id FROM students WHERE id=?',[req.params.id]);
+    const [students] = await connection.execute('SELECT id,user_id FROM students WHERE id=?',[req.params.id]);
     if (!students.length) {
       await connection.rollback();
       return res.status(404).json({ message: 'Student not found' });
+    }
+    if (students[0].user_id) {
+      await connection.execute('UPDATE users SET active=FALSE WHERE id=?',[students[0].user_id]);
     }
 
     const [references] = await connection.execute(
@@ -385,7 +598,40 @@ app.delete('/api/students/:id', authenticate, authorize('admin'), async (req, re
   }
 });
 
-app.get('/api/subjects', authenticate, async (req,res,next)=>{
+app.post('/api/students/:id/account', authenticate, authorize('admin'), async (req,res,next)=>{
+  const connection=await db.getConnection();
+  try{
+    await connection.beginTransaction();
+    const [students]=await connection.execute('SELECT id,user_id,name FROM students WHERE id=?',[req.params.id]);
+    if(!students.length){await connection.rollback();return res.status(404).json({message:'Student not found'});}
+    const password=typeof req.body.password==='string'?req.body.password:'';
+    const email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():'';
+    if(!password){
+      await connection.rollback();
+      return res.status(400).json({message:'Portal password is required'});
+    }
+    if(Buffer.byteLength(password,'utf8')>72){
+      await connection.rollback();
+      return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
+    }
+    if(students[0].user_id){
+      const linkedUserId=Number(students[0].user_id);
+      if(email&&!isValidStudentEmail(email)){await connection.rollback();return res.status(400).json({message:'Enter a valid student email address'});}
+      if(email&&await studentEmailTaken(connection,email,linkedUserId)){await connection.rollback();return res.status(409).json({message:'An account with that email already exists'});}
+      await connection.execute('UPDATE users SET password_hash=?,active=TRUE WHERE id=?',[await bcrypt.hash(password,12),linkedUserId]);
+      if(email) await connection.execute('UPDATE users SET email=? WHERE id=?',[email,linkedUserId]);
+    }else{
+      if(!isValidStudentEmail(email)){await connection.rollback();return res.status(400).json({message:'Enter a valid student email address'});}
+      if(await studentEmailTaken(connection,email)){await connection.rollback();return res.status(409).json({message:'An account with that email already exists'});}
+      const {userId}=await createStudentUser(connection,{email,password,fullName:students[0].name});
+      await connection.execute('UPDATE students SET user_id=? WHERE id=?',[userId,students[0].id]);
+    }
+    await connection.commit();
+    res.json({message:'Student login account saved'});
+  }catch(error){await connection.rollback();next(error);}finally{connection.release();}
+});
+
+app.get('/api/subjects', authenticate, authorize('admin','teacher'), async (req,res,next)=>{
   try {
     const [rows]=await db.execute(`SELECT s.id,s.name,s.code,s.maximum_marks,
       GROUP_CONCAT(c.id ORDER BY c.id) AS class_ids,
@@ -638,7 +884,7 @@ app.post('/api/attendance', authenticate, authorize('admin','teacher'), async (r
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 
-app.get('/api/assessments', authenticate, async (req,res,next)=>{
+app.get('/api/assessments', authenticate, authorize('admin','teacher'), async (req,res,next)=>{
   try {
     const teacherFilter=req.user.role==='teacher'?`WHERE EXISTS (
       SELECT 1 FROM teachers t
@@ -733,7 +979,7 @@ app.delete('/api/assessments/:id', authenticate, authorize('admin','teacher'), a
     res.json({message:'Test and saved marks permanently deleted'});
   }catch(error){await connection.rollback();next(error);}finally{connection.release();}
 });
-app.get('/api/results/:assessmentId', authenticate, async (req,res,next)=>{
+app.get('/api/results/:assessmentId', authenticate, authorize('admin','teacher'), async (req,res,next)=>{
   try {
     const [assessment]=await db.execute(`SELECT a.*,c.name class_name,s.name subject_name
       FROM assessments a JOIN classes c ON c.id=a.class_id JOIN subjects s ON s.id=a.subject_id
@@ -1038,7 +1284,17 @@ async function migrateAttendanceMarkedAt() {
   if(!columns.length) await db.execute('ALTER TABLE attendance ADD COLUMN marked_at DATETIME NULL DEFAULT NULL');
 }
 
-Promise.all([migrateClassConstraints(),migrateStudentSubjects(),migrateAttendanceMarkedAt()]).then(()=>{
+async function migrateStudentUserAccount() {
+  const [columns]=await db.execute("SHOW COLUMNS FROM students LIKE 'user_id'");
+  if(!columns.length){
+    await db.execute('ALTER TABLE students ADD COLUMN user_id INT NULL');
+    await db.execute('ALTER TABLE students ADD UNIQUE KEY uq_students_user_id (user_id)');
+    await db.execute('ALTER TABLE students ADD CONSTRAINT fk_students_user FOREIGN KEY (user_id) REFERENCES users(id)');
+  }
+  await db.execute("INSERT IGNORE INTO roles(name) VALUES ('admin'), ('teacher'), ('student')");
+}
+
+Promise.all([migrateClassConstraints(),migrateStudentSubjects(),migrateAttendanceMarkedAt(),migrateStudentUserAccount()]).then(()=>{
   app.listen(port,()=>console.log(`LMS Rising Star Academy API listening on port ${port}`));
 }).catch(error=>{
   console.error('Database migration failed:',error);

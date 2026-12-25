@@ -333,3 +333,52 @@
   .profile-assignment-section .profile-section-heading{gap:8px}
   .profile-class-tag{white-space:normal;overflow-wrap:anywhere}
 }
+
+/* Student portal */
+.student-stat-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.student-account-section{padding:11px 13px;border:1px solid var(--line);border-radius:8px;background:#fbfcfe}
+.student-account-section strong{display:block;color:var(--navy);font-size:12px}
+.student-account-section p{margin:4px 0 0;color:var(--muted);font-size:11px;line-height:1.5}
+.student-month-filter{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.8px}
+.student-month-filter input{height:38px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 10px;color:var(--text);font:inherit;font-size:12px}
+.student-month-filter input:focus{outline:2px solid #dce5ff;border-color:#7892e8}
+.student-status-chip{display:inline-flex;align-items:center;padding:5px 10px;border-radius:20px;font-size:10px;font-weight:700;text-transform:capitalize}
+.student-status-chip.present{background:#eaf8f2;color:#168963}
+.student-status-chip.absent{background:#feeef1;color:#b9384e}
+.student-status-chip.leave{background:#fff5df;color:#a36a10}
+.student-percentage-chip{display:inline-flex;align-items:center;padding:5px 10px;border-radius:20px;font-size:11px;font-weight:800}
+.student-percentage-chip.pass{background:#eaf8f2;color:#168963}
+.student-percentage-chip.low{background:#fff5df;color:#a36a10}
+.student-attendance-summary{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:1200px){.student-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){
+  .student-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .student-attendance-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.profile-hero-meta{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:10px;flex-shrink:0}
+.profile-hero-meta-item{display:flex;flex-direction:column;align-items:flex-end;gap:3px;text-align:right}
+.profile-hero-meta-item span{color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.6px}
+.profile-hero-meta-item strong{color:var(--navy);font-size:13px}
+.profile-course-count{flex-shrink:0;padding:5px 10px;border-radius:20px;background:var(--blue-soft);color:var(--blue);font-size:11px;font-weight:700}
+.profile-card>div.profile-academic-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;width:100%}
+.profile-class-card,.profile-course-card{display:flex;align-items:center;gap:12px;min-width:0;box-sizing:border-box;padding:13px 14px;border:1px solid var(--line);border-radius:10px;background:#fff;transition:border-color .15s,box-shadow .15s}
+.profile-class-card{background:linear-gradient(115deg,#f1f4ff 0%,#fff 80%);border-color:#e4e9ff}
+.profile-course-card:hover{border-color:#cbd6ff;box-shadow:0 4px 14px rgba(23,42,82,.05)}
+.profile-course-icon{width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border-radius:9px;background:var(--blue-soft);color:var(--blue)}
+.profile-class-card .profile-course-icon{background:#e9edff;color:#3157d5}
+.profile-course-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
+.profile-course-copy span{color:var(--muted);font-size:9px;font-weight:700;letter-spacing:.5px;text-transform:uppercase}
+.profile-course-copy strong{color:var(--navy);font-size:13px;overflow-wrap:anywhere}
+.profile-course-copy small{color:var(--muted);font-size:11px}
+.profile-card>div.profile-details-grid{width:100%}
+@media(max-width:760px){
+  .profile-hero{flex-wrap:wrap}
+  .profile-hero-meta{margin-left:0;flex-direction:row;align-items:center;width:100%;justify-content:space-between}
+  .profile-hero-meta-item{align-items:flex-start;text-align:left}
+}
+.profile-info-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%;box-sizing:border-box}
+.profile-info-row{display:flex;min-width:0;min-height:72px;flex-direction:column;justify-content:center;gap:7px;box-sizing:border-box;padding:13px 15px;border:1px solid var(--line);border-radius:9px;background:#fff}
+.profile-info-row span{color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.45px;text-transform:uppercase}
+.profile-info-row strong{color:var(--navy);font-size:13px;line-height:1.5;text-align:left;overflow-wrap:anywhere;min-width:0}
+.profile-info-row.profile-address{grid-column:1/-1}
+@media(max-width:760px){.profile-info-list{grid-template-columns:1fr}}

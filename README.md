@@ -71,7 +71,7 @@ Open `http://127.0.0.1:5173` in a browser. Keep both terminals running while usi
 
 ## Login
 
-Sign in using the Admin or Teacher email account provisioned in the database, and its current password. Use unique, strong passwords before storing real student or financial data.
+Sign in using the Admin or Teacher email account provisioned in the database, and its current password. Students sign in with the portal email and password that the admin sets when registering or editing them. Use unique, strong passwords before storing real student or financial data.
 
 The sign-in page also lets new teachers create an account. Public registration creates teacher accounts only. The first Admin account is provisioned through the database setup script; do not expose an unauthenticated admin-creation endpoint.
 
@@ -81,7 +81,7 @@ The sign-in page also lets new teachers create an account. Public registration c
 
 - Dashboard and financial overview
 - Class management
-- Student registration and search
+- Student registration and search with student portal account creation (email and password) and password resets
 - Daily class attendance
 - Subject management with multi-class assignments, filters, editing, and archiving
 - Test creation, teacher test creation, and class-wide result entry
@@ -99,6 +99,15 @@ The sign-in page also lets new teachers create an account. Public registration c
 - Published results
 - Profile information
 
+### Student
+
+- Student dashboard with attendance and published-result summaries
+- Own attendance record with totals, present percentage, and month filter
+- Own fee status: monthly fee, paid/pending this month, total paid, and full payment history
+- Own published test results with marks, totals, and percentages
+- Profile details with class, enrolled courses, and join dates (passwords are changed by the admin only)
+
+Students can only view their own attendance, fees, published results, and profile; all other API endpoints reject the student role, and students cannot change their own password.
 ## Useful commands
 
 Check backend availability:

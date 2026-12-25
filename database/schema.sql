@@ -85,6 +85,7 @@ CREATE TABLE teacher_subject_assignments (
 
 CREATE TABLE students (
   id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL UNIQUE,
   serial_number VARCHAR(50) NOT NULL UNIQUE,
   roll_number VARCHAR(50) NOT NULL UNIQUE,
   registration_number VARCHAR(50) NOT NULL UNIQUE,
@@ -101,7 +102,8 @@ CREATE TABLE students (
   status VARCHAR(20) DEFAULT 'active',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  FOREIGN KEY (class_id) REFERENCES classes(id)
+  FOREIGN KEY (class_id) REFERENCES classes(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
 CREATE TABLE student_subjects (
@@ -221,5 +223,5 @@ CREATE TABLE activity_logs (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
-INSERT INTO roles(name) VALUES ('admin'), ('teacher');
+INSERT INTO roles(name) VALUES ('admin'), ('teacher'), ('student');
 INSERT INTO academic_sessions(name, is_current) VALUES ('2026-2027', TRUE);
