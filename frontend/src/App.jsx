@@ -89,6 +89,17 @@ function normalizeWhatsAppNumber(phone) {
   return digits;
 }
 
+function resultWhatsAppButton(student,assessment,enabled=true) {
+  const mark=Number(student.obtained_marks);
+  const totalMarks=Number(assessment.total_marks);
+  if(!enabled||student.obtained_marks===null||student.obtained_marks===''||!Number.isFinite(mark)||mark<0||mark>totalMarks) return '—';
+  const phone=normalizeWhatsAppNumber(student.guardian_phone);
+  if(!phone) return <span className="no-guardian-phone">No phone</span>;
+  const examinationDate=assessment.examination_date?String(assessment.examination_date).slice(0,10):'Not scheduled';
+  const message=`Dear parents${student.father_name?` ${student.father_name}`:''}\n${student.roll_number} ${student.name} Obtained ${mark}/${totalMarks}\nMarks in ${assessment.subject_name} ${assessment.name}\nExam Date: ${examinationDate}\nRegards\nRising Star School and Academy`;
+  return <a className="whatsapp-reminder" href={`https://wa.me/${phone}?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp results for ${student.name}`}><MessageCircle size={14}/>WhatsApp</a>;
+}
+
 function emptyStudentForm() {
   return { serial_number: '', roll_number: '', registration_number: '', name: '', father_name: '', guardian_phone: '', student_phone: '', gender: '', class_id: '', subject_ids: [], admission_date: '', address: '', status: 'active' };
 }
@@ -590,9 +601,11 @@ function Attendance(){
     const phone=normalizeWhatsAppNumber(r.guardian_phone);
     const statusLabel={present:'Present',absent:'Absent',leave:'Leave'}[r.status];
     const rowSaveState=saveStates[r.id];
-    const text=statusLabel
-      ?`Assalam-o-Alaikum ${r.father_name||'Guardian'}, attendance for ${r.name} (Roll ${r.roll_number}) was marked ${statusLabel} on ${date} at ${r.marked_at||'a time that was not recorded'}. - LMS Rising Star Academy`
-      :`Assalam-o-Alaikum ${r.father_name||'Guardian'}, attendance for ${r.name} (Roll ${r.roll_number}) on ${date} has not been marked yet. - LMS Rising Star Academy`;
+    const text=r.status==='present'
+      ?`AOA\nDear Parents${r.father_name?` ${r.father_name}`:''}\n${r.roll_number} ${r.name} is present on ${date} in Rising Star School and Academy`
+      :statusLabel
+        ?`Assalam-o-Alaikum ${r.father_name||'Guardian'}, attendance for ${r.name} (Roll ${r.roll_number}) was marked ${statusLabel} on ${date} at ${r.marked_at||'a time that was not recorded'}. - LMS Rising Star Academy`
+        :`Assalam-o-Alaikum ${r.father_name||'Guardian'}, attendance for ${r.name} (Roll ${r.roll_number}) on ${date} has not been marked yet. - LMS Rising Star Academy`;
     const whatsappUrl=phone?`https://wa.me/${phone}?text=${encodeURIComponent(text)}`:'';
     const whatsappButton=whatsappUrl
       ? <a className="whatsapp-reminder attendance-whatsapp" href={whatsappUrl} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp attendance report for ${r.name}`}><MessageCircle size={14}/>WhatsApp</a>
@@ -1323,14 +1336,14 @@ function TeacherResults({adminView=false}){
             <label className="result-search"><Search size={16}/><input aria-label="Search students" type="search" placeholder="Search name or roll" value={search} onChange={e=>setSearch(e.target.value)}/></label>
           </div>
         </div>
-        {!data.students.length?<div className="result-empty">No active students are enrolled in this class.</div>:!filteredStudents.length?<div className="result-empty">No students match this search.</div>:<Table headers={['Roll','Student','Obtained marks','Percentage','Entry status']} rows={filteredStudents.map(student=>{
+        {!data.students.length?<div className="result-empty">No active students are enrolled in this class.</div>:!filteredStudents.length?<div className="result-empty">No students match this search.</div>:<Table headers={['Roll','Student','Obtained marks','Percentage','Entry status','WhatsApp']} rows={filteredStudents.map(student=>{
           const valid=isValidMark(student.obtained_marks,data.assessment.total_marks);
           const hasValue=student.obtained_marks!==null&&student.obtained_marks!=='';
           const percentage=valid?`${(100*Number(student.obtained_marks)/Number(data.assessment.total_marks)).toFixed(1)}%`:'—';
           const saveStatus=student._saveStatus||'pending';
           const statusLabel=saveStatus==='saving'?'Saving...':saveStatus==='saved'?'Saved':saveStatus==='failed'?'Failed':valid?'Ready':hasValue?'Invalid':'Required';
           const statusKind=saveStatus==='failed'||(hasValue&&!valid)?'invalid':saveStatus==='saved'||valid?'entered':'pending';
-          return [student.roll_number,<div className="result-student-cell" key={`student-${student.id}`}><strong>{student.name}</strong><small>Student</small></div>,<input key={`mark-${student.id}`} className={`mark-input result-mark-input ${hasValue&&!valid?'invalid':''}`} aria-label={`Marks for ${student.name}`} type="text" inputMode="decimal" value={student.obtained_marks??''} disabled={!adminView&&selectedResultsComplete} onChange={e=>handleMarksChange(student.id,e.target.value)}/>,percentage,<span className={`result-entry-status ${statusKind}`} key={`status-${student.id}`}>{statusLabel}</span>];
+          return [student.roll_number,<div className="result-student-cell" key={`student-${student.id}`}><strong>{student.name}</strong><small>Student</small></div>,<input key={`mark-${student.id}`} className={`mark-input result-mark-input ${hasValue&&!valid?'invalid':''}`} aria-label={`Marks for ${student.name}`} type="text" inputMode="decimal" value={student.obtained_marks??''} disabled={!adminView&&selectedResultsComplete} onChange={e=>handleMarksChange(student.id,e.target.value)}/>,percentage,<span className={`result-entry-status ${statusKind}`} key={`status-${student.id}`}>{statusLabel}</span>,resultWhatsAppButton(student,data.assessment,saveStatus==='saved')];
         })}/>}
       </section>
     </>}
@@ -1411,7 +1424,7 @@ function TeacherMyResults(){
         <div><span>Present</span><strong>{presentStudents}</strong></div>
         <div><span>Absent</span><strong>{absentStudents}</strong></div>
       </div>
-      <Table headers={['Roll','Student','Marks Obtained','Total Marks','Status']} rows={data.students.map(s=>[s.roll_number,s.name,s.obtained_marks??'—',data.assessment.total_marks,Number(s.obtained_marks)>0?'Present':'Absent'])}/>
+      <Table headers={['Roll','Student','Marks Obtained','Total Marks','Status','WhatsApp']} rows={data.students.map(s=>[s.roll_number,s.name,s.obtained_marks??'—',data.assessment.total_marks,Number(s.obtained_marks)>0?'Present':'Absent',resultWhatsAppButton(s,data.assessment)])}/>
     </section>}
   </>;
 }

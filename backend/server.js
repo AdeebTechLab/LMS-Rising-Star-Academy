@@ -742,7 +742,7 @@ app.get('/api/results/:assessmentId', authenticate, async (req,res,next)=>{
     if(req.user.role==='teacher'&&!await teacherMayUseAssessment(db,req.user.id,assessment[0].class_id,assessment[0].subject_id)){
       return res.status(403).json({message:'You are not assigned to this assessment'});
     }
-    const [students]=await db.execute(`SELECT s.id,s.roll_number,s.name,r.obtained_marks
+    const [students]=await db.execute(`SELECT s.id,s.roll_number,s.name,s.father_name,s.guardian_phone,r.obtained_marks
       FROM students s LEFT JOIN results r ON r.student_id=s.id AND r.assessment_id=?
       WHERE s.class_id=? AND s.status='active' ORDER BY s.roll_number`,[req.params.assessmentId,assessment[0].class_id]);
     res.json({assessment:assessment[0],students});
