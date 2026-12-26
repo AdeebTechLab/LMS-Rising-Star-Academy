@@ -3,7 +3,7 @@ import axios from 'axios';
 import {
   LayoutDashboard, School, Users, CalendarCheck, BookOpen, ClipboardList,
   GraduationCap, WalletCards, CircleDollarSign, FileBarChart,
-  LogOut, Menu, X, Search, Plus, Save, MessageCircle, Download,
+  LogOut, Menu, X, Search, Plus, Save, MessageCircle, Download, Mail, ShieldCheck,
   Bell, ChevronRight, TrendingUp, TrendingDown, MoreHorizontal, Eye, EyeOff, Pencil, Trash2, Key, Award
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -138,7 +138,7 @@ function App() {
     };
   },[auth?.user.role]);
 
-  if (!auth) return <Login onLogin={setAuth} />;
+  if (!auth) return <Login onLogin={value=>{setPage('Dashboard');setAuth(value);}} />;
 
   const adminItems = [
     ['Dashboard', LayoutDashboard], ['Classes', School], ['Students', Users],
@@ -200,7 +200,7 @@ function App() {
             {visiblePage === 'My Attendance' && <StudentAttendance />}
             {visiblePage === 'My Fees' && <StudentFees />}
             {visiblePage === 'My Results' && <StudentResults />}
-            {visiblePage === 'My Profile' && <StudentProfile user={auth.user} />}
+            {visiblePage === 'My Profile' && <StudentProfile user={auth.user} onUserUpdated={updateAuthUser} />}
           </>}
           {auth.user.role!=='student'&&<>
           {visiblePage === 'Dashboard' && <Dashboard role={auth.user.role} />}
@@ -216,7 +216,7 @@ function App() {
           {visiblePage === 'Report' && <FinancialReports />}
           {visiblePage === 'My Classes' && <TeacherClasses />}
           {visiblePage === 'Upload Results' && <TeacherResults />}
-          {visiblePage === 'My Results' && <TeacherMyResults />}
+          {visiblePage === 'My Results' && <TeacherMyResults role={auth.user.role} />}
           {visiblePage === 'My Profile' && <Profile user={auth.user} onUserUpdated={updateAuthUser} />}
           </>}
         </div>
@@ -226,9 +226,9 @@ function App() {
 }
 
 function Login({ onLogin }) {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [registration, setRegistration] = useState({ name: '', username: '', email: '', password: '', confirmPassword: '' });
+  const [registration, setRegistration] = useState({ name: '', email: '', password: '', confirmPassword: '' });
   const [isCreatingAccount, setIsCreatingAccount] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -245,18 +245,17 @@ function Login({ onLogin }) {
         }
         await api.post('/auth/register', {
           name: registration.name,
-          username: registration.username,
           email: registration.email,
           password: registration.password
         });
-        setUsername(registration.username.trim().toLowerCase());
+        setEmail(registration.email.trim().toLowerCase());
         setPassword('');
-        setRegistration({ name: '', username: '', email: '', password: '', confirmPassword: '' });
+        setRegistration({ name: '', email: '', password: '', confirmPassword: '' });
         setIsCreatingAccount(false);
-        setMessage('Account created. Sign in with your username or email.');
+        setMessage('Account created. Sign in with your email.');
         return;
       }
-      const { data } = await api.post('/auth/login', { username, password });
+      const { data } = await api.post('/auth/login', { email, password });
       const value = { token: data.token, user: data.user };
       localStorage.setItem('rsa_auth', JSON.stringify(value));
       onLogin(value);
@@ -277,14 +276,13 @@ function Login({ onLogin }) {
         {isCreatingAccount ? (
           <>
             <label>Full Name<input value={registration.name} onChange={e => setRegistration({ ...registration, name: e.target.value })} placeholder="Enter your full name" autoComplete="name" required maxLength={150} autoFocus /></label>
-            <label>Username<input value={registration.username} onChange={e => setRegistration({ ...registration, username: e.target.value })} placeholder="Choose a username" autoComplete="username" required minLength={3} maxLength={100} pattern="[A-Za-z0-9._-]+" /></label>
             <label>Email<input type="email" value={registration.email} onChange={e => setRegistration({ ...registration, email: e.target.value })} placeholder="Enter your email" autoComplete="email" required maxLength={150} /></label>
             <PasswordInput label="Password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} />
             <PasswordInput label="Confirm Password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" minLength={8} />
           </>
         ) : (
           <>
-            <label>Email or Username<input value={username} onChange={e => setUsername(e.target.value)} placeholder="Enter email or username" autoComplete="username" autoFocus required /></label>
+            <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Enter your email" autoComplete="email" autoFocus required /></label>
             <PasswordInput label="Password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" autoComplete="current-password" />
           </>
         )}
@@ -302,7 +300,7 @@ function Dashboard({ role }) {
   useEffect(() => {
     if (role === 'admin') api.get('/dashboard').then(r => setData(r.data)).catch(() => setData(null));
   }, [role]);
-  if (role !== 'admin') return <div className="teacher-welcome"><div><span>Welcome back</span><h1>Teacher Dashboard</h1><p>Manage your assigned classes and results.</p></div></div>;
+  if (role !== 'admin') return <TeacherDashboard />;
   if (!data) return <Loading />;
   const cards = [
     ['Total Students', data.students, Users, 'blue'], ['Total Classes', data.classes, School, 'purple'],
@@ -334,6 +332,68 @@ function Dashboard({ role }) {
 }
 
 function Loading(){ return <div className="loading"><span/><span/><span/></div>; }
+
+function TeacherDashboard(){
+  const [assignments,setAssignments]=useState(null);
+  const [assessments,setAssessments]=useState(null);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    Promise.all([
+      api.get('/teacher/assignments').then(r=>r.data),
+      api.get('/assessments').then(r=>r.data)
+    ]).then(([a,b])=>{if(active){setAssignments(a);setAssessments(b);}}).catch(e=>{if(active)setError(appError(e));});
+    return ()=>{active=false;};
+  },[]);
+  if(error) return <><div className="teacher-welcome"><div><span>Welcome back</span><h1>Teacher Dashboard</h1><p>Manage your assigned classes and results.</p></div></div><div className="alert error" role="alert">{error}</div></>;
+  if(!assignments||!assessments) return <Loading/>;
+  const classes=assignments.classes||[];
+  const subjects=assignments.subjects||[];
+  const totalStudents=classes.reduce((sum,c)=>sum+Number(c.student_count||0),0);
+  const pendingTests=assessments.filter(a=>Number(a.active_student_count)>0&&Number(a.entered_result_count)<Number(a.active_student_count));
+  const completedTests=assessments.length-pendingTests.length;
+  const cards=[
+    ['Assigned classes',classes.length,School,'blue'],
+    ['Assigned subjects',subjects.length,BookOpen,'purple'],
+    ['My students',totalStudents,Users,'green'],
+    ['Total tests',assessments.length,ClipboardList,'orange'],
+    ['Results pending',pendingTests.length,CalendarCheck,'red'],
+    ['Results completed',completedTests,Award,'teal'],
+  ];
+  const recentTests=[...assessments].sort((a,b)=>String(b.examination_date||'').localeCompare(String(a.examination_date||''))).slice(0,8);
+  return <div className="teacher-dashboard">
+    <div className="teacher-welcome"><div><span>Welcome back</span><h1>Teacher Dashboard</h1><p>Manage your assigned classes and results.</p></div></div>
+    <div className="stat-grid">
+      {cards.map(([title,value,Icon,color])=><div className="stat-card" key={title}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{Number(value).toLocaleString()}</strong></div></div>)}
+    </div>
+    <div className="dashboard-grid">
+      <section className="panel">
+        <div className="panel-head"><div><span>My classes</span><h3>Assigned classes</h3></div></div>
+        {classes.length?<Table headers={['Class','Section','Students']} rows={classes.map(c=>[<strong key={`name-${c.id}`}>{c.name}</strong>,c.section||'—',Number(c.student_count||0)])}/>:<div className="result-empty">No classes assigned yet.</div>}
+      </section>
+      <section className="panel">
+        <div className="panel-head"><div><span>My subjects</span><h3>Assigned subjects</h3></div></div>
+        {subjects.length?<Table headers={['Subject','Classes']} rows={subjects.map(s=>[<strong key={`sub-${s.id}`}>{s.name}</strong>,s.classIds.length||'—'])}/>:<div className="result-empty">No subjects assigned yet.</div>}
+      </section>
+    </div>
+    <section className="panel">
+      <div className="panel-head"><div><span>Results entry</span><h3>Recent tests</h3></div></div>
+      {recentTests.length?<Table headers={['Test','Class','Subject','Exam date','Total marks','Entry status']} rows={recentTests.map(a=>{
+        const total=Number(a.active_student_count||0);
+        const entered=Number(a.entered_result_count||0);
+        const complete=total>0&&entered>=total;
+        return [
+          <strong key={`t-${a.id}`}>{a.name}</strong>,
+          a.class_name||'—',
+          a.subject_name||'—',
+          a.examination_date?String(a.examination_date).slice(0,10):'Not scheduled',
+          a.total_marks,
+          <span key={`st-${a.id}`} className={`result-entry-status ${complete?'entered':'pending'}`}>{complete?'Completed':`${entered}/${total} entered`}</span>
+        ];
+      })}/>:<div className="result-empty">No tests created yet.</div>}
+    </section>
+  </div>;
+}
 
 function Table({headers,rows,actions}) {
   return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}{actions&&<th>Actions</th>}</tr></thead><tbody>{rows.length ? rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}{actions&&<td>{actions(row,i)}</td>}</tr>) : <tr><td className="empty" colSpan={headers.length+(actions?1:0)}>No records found</td></tr>}</tbody></table></div>;
@@ -437,11 +497,11 @@ function Students(){
   const [feeStatusLoading,setFeeStatusLoading]=useState(false);
   const [feeStatusError,setFeeStatusError]=useState('');
   const [form,setForm]=useState(emptyStudentForm);
-  const load=(status=statusFilter,searchTerm=search)=>{
+  const load=(searchTerm=search)=>{
     setLoading(true);
     setRows([]);
     setError('');
-    return api.get('/students',{params:{search:searchTerm.trim()||undefined,status:status||undefined}})
+    return api.get('/students',{params:{search:searchTerm.trim()||undefined}})
       .then(r=>{setRows(r.data);setError('');})
       .catch(e=>{setRows([]);setError(appError(e));})
       .finally(()=>setLoading(false));
@@ -507,7 +567,9 @@ function Students(){
     catch(e){setFeeStatusError(appError(e));}
     finally{setFeeStatusLoading(false);}
   };
-  const totalMonthlyFees=rows.reduce((total,student)=>total+Number(student.monthly_fee||0),0);
+  const hasStudentAssignment=student=>Boolean(student.class_id||student.class_name)||(student.subject_ids||[]).length>0;
+  const visibleRows=rows.filter(student=>statusFilter===''||(statusFilter==='active'&&hasStudentAssignment(student))||(statusFilter==='inactive'&&!hasStudentAssignment(student)));
+  const totalMonthlyFees=visibleRows.reduce((total,student)=>total+Number(student.monthly_fee||0),0);
   const visibleStatus=statusFilter||'all';
   const assignedSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(Number(form.class_id)));
   const selectedSubjectIds=form.subject_ids.map(Number);
@@ -515,17 +577,18 @@ function Students(){
   const toggleStudentSubject=subjectId=>setForm(current=>({...current,subject_ids:current.subject_ids.includes(subjectId)?current.subject_ids.filter(id=>id!==subjectId):[...current.subject_ids,subjectId]}));
   const toggleAllStudentSubjects=()=>setForm(current=>({...current,subject_ids:allSubjectsSelected?[]:assignedSubjects.map(subject=>Number(subject.id))}));
   const editingStudent=editing?rows.find(row=>Number(row.id)===Number(editing)):null;
-  const hasAccount=Boolean(editingStudent?.account_username);
-  const studentRows=rows.map(student=>{
-    const statusLabel={active:'Active',inactive:'Inactive',completed:'Completed'}[student.status]||student.status;
+  const hasAccount=Boolean(editingStudent?.account_email);
+  const studentRows=visibleRows.map(student=>{
+    const hasAssignment=hasStudentAssignment(student);
+    const statusLabel=hasAssignment?'Active':'Deactivated';
     const studentSubjects=subjects.filter(subject=>(student.subject_ids||[]).map(Number).includes(Number(subject.id)));
     return [
-      <div className="student-name-cell" key={`name-${student.id}`}><span>{student.name?.charAt(0)?.toUpperCase()||'S'}</span><div><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · Portal {student.account_username?'on':'off'}</small></div></div>,
+      <div className="student-name-cell" key={`name-${student.id}`}><span>{student.name?.charAt(0)?.toUpperCase()||'S'}</span><div><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · Portal {student.account_email?'on':'off'}</small></div></div>,
       <div className="student-guardian-cell" key={`guardian-${student.id}`}><strong>{student.father_name||'—'}</strong><small>Guardian</small></div>,
       <span className="student-class-tag" key={`class-${student.id}`}>{student.class_name||'Not assigned'}</span>,
       studentSubjects.length?<div className="student-subject-tags" key={`subjects-${student.id}`}>{studentSubjects.map(subject=><span key={subject.id}>{subject.name}</span>)}</div>:<span className="student-subjects-empty" key={`subjects-${student.id}`}>No subjects selected</span>,
       <div className="student-contact-cell" key={`contact-${student.id}`}><span><small>Guardian</small>{student.guardian_phone||'—'}</span><span><small>Student</small>{student.student_phone||'—'}</span></div>,
-      <span className={`student-status ${student.status||''}`} key={`status-${student.id}`}>{statusLabel}</span>,
+      <span className={`student-status ${hasAssignment?'active':'deactivated'}`} key={`status-${student.id}`}>{statusLabel}</span>,
       <div className="action-buttons student-actions" key={`actions-${student.id}`}>
         <button className="table-action icon-only" title="Portal login account" aria-label={`Portal login for ${student.name}`} onClick={()=>openAccountModal(student)}><Key size={14}/></button>
         <button className="table-action icon-only" title="Fee status" aria-label={`Fee status for ${student.name}`} onClick={()=>showFeeStatus(student)}><WalletCards size={14}/></button>
@@ -538,14 +601,14 @@ function Students(){
     <PageHeader title="Student Registration" subtitle="Manage student profiles, contacts, fees, and enrollment status" action="Register Student" onAction={openModal}/>
     {error&&!open&&<div className="alert error" role="alert">{error}</div>}
     <div className="student-overview">
-      <div><span>Students in view</span><strong>{rows.length}</strong><small>{visibleStatus==='all'?'All statuses':`${visibleStatus.charAt(0).toUpperCase()+visibleStatus.slice(1)} students`}</small></div>
+      <div><span>Students in view</span><strong>{visibleRows.length}</strong><small>{visibleStatus==='all'?'All statuses':statusFilter==='active'?'Assigned (Active) students':'Not assigned (Deactivated) students'}</small></div>
       <div><span>Monthly fees in view</span><strong>PKR {totalMonthlyFees.toLocaleString()}</strong><small>Total from the records currently shown</small></div>
     </div>
-    <form className="student-toolbar" onSubmit={e=>{e.preventDefault();load(statusFilter,search);}}>
+    <form className="student-toolbar" onSubmit={e=>{e.preventDefault();load(search);}}>
       <label className="student-search"><Search size={17}/><input type="search" aria-label="Search students" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Name, roll, guardian, phone, or class"/></label>
-      <label className="student-status-filter"><span>Status</span><select aria-label="Filter students by status" value={statusFilter} onChange={e=>{setStatusFilter(e.target.value);load(e.target.value,search);}}><option value="active">Active</option><option value="inactive">Inactive</option><option value="completed">Completed</option><option value="">All statuses</option></select></label>
+      <label className="student-status-filter"><span>Status</span><select aria-label="Filter students by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="">All statuses</option><option value="active">Assigned (Active)</option><option value="inactive">Not assigned (Deactivated)</option></select></label>
       <button className="primary student-search-button" type="submit" disabled={loading}><Search size={15}/>{loading?'Searching...':'Search'}</button>
-      {(search||statusFilter!=='')&&<button className="secondary" type="button" disabled={loading} onClick={()=>{setSearch('');setStatusFilter('');load('','');}}>Reset</button>}
+      {(search||statusFilter!=='')&&<button className="secondary" type="button" disabled={loading} onClick={()=>{setSearch('');setStatusFilter('');load('');}}>Reset</button>}
     </form>
     {feeStatusStudent&&<FeeStatusModal student={feeStatusStudent} data={feeStatus} loading={feeStatusLoading} error={feeStatusError} onClose={()=>{setFeeStatusStudent(null);setFeeStatus(null);setFeeStatusError('');}}/>}
     {accountStudent&&<div className="modal-backdrop"><form className="modal" onSubmit={saveAccount}>
@@ -553,12 +616,12 @@ function Students(){
       <div className="form-grid">
         {accountError&&<div className="full-field alert error" role="alert">{accountError}</div>}
         <div className="full-field student-account-section">
-          <strong>{accountStudent.account_username?'Account active':'No portal account yet'}</strong>
-          <p>{accountStudent.account_username
-            ? `Username: ${accountStudent.account_username} · Email: ${accountStudent.account_email||'not set'}`
+          <strong>{accountStudent.account_email?'Account active':'No portal account yet'}</strong>
+          <p>{accountStudent.account_email
+            ? `Sign in with ${accountStudent.account_email}.`
             : 'Enter an email and password to create the student portal login.'}</p>
         </div>
-        <label>Email<input type="email" value={accountForm.email} onChange={e=>setAccountForm({...accountForm,email:e.target.value})} required={!accountStudent.account_username} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
+        <label>Email<input type="email" value={accountForm.email} onChange={e=>setAccountForm({...accountForm,email:e.target.value})} required={!accountStudent.account_email} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
         <label>Password<input type="password" value={accountForm.password} onChange={e=>setAccountForm({...accountForm,password:e.target.value})} required maxLength={72} placeholder="Enter password" autoComplete="new-password"/></label>
       </div>
       <div className="modal-actions">
@@ -585,7 +648,7 @@ function Students(){
       <div className="full-field student-account-section">
         <strong>Portal Login</strong>
         <p>{hasAccount
-          ? `Signed in with ${editingStudent.account_email||editingStudent.account_username}. Leave password blank to keep it unchanged.`
+          ? `Sign in with ${editingStudent.account_email}. Leave password blank to keep it unchanged.`
           : 'Email and password create the student portal sign-in (attendance and results).'}</p>
       </div>
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required={!hasAccount} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
@@ -733,7 +796,7 @@ function Subjects(){
   const toggleClass=id=>setForm(f=>({...f,classIds:f.classIds.includes(id)?f.classIds.filter(classId=>classId!==id):[...f.classIds,id]}));
   const edit=row=>{setError('');setEditing(row.id);setForm({name:row.name,classIds:(row.classIds||[]).map(Number)});setOpen(true);};
   const deleteSubject=async row=>{
-    if(!window.confirm(`Delete subject "${row.name}"? Existing assessments and marks will remain available.`)) return;
+    if(!window.confirm(`Permanently delete subject "${row.name}"? Its tests, marks, and classes will also be deleted forever.`)) return;
     try{await api.delete(`/subjects/${row.id}`);await load();}
     catch(e){setError(appError(e));}
   };
@@ -747,15 +810,17 @@ function Subjects(){
   const classesCovered=new Set(rows.flatMap(row=>(row.classIds||[]).map(Number))).size;
   const summaries=[
     {label:'Active subjects',value:rows.length,Icon:BookOpen,color:'blue'},
-    {label:'Class assignments',value:assignments,Icon:ClipboardList,color:'green'},
+    {label:'Classes assigned',value:assignments,Icon:ClipboardList,color:'green'},
     {label:'Classes covered',value:classesCovered,Icon:School,color:'purple'}
   ];
   const subjectRows=filteredRows.map(row=>{
     const assignedClasses=classes.filter(classItem=>(row.classIds||[]).map(Number).includes(Number(classItem.id)));
+    const hasClasses=assignedClasses.length>0;
     return [
       <div className="subject-name-cell" key={`name-${row.id}`}><span><BookOpen size={16}/></span><div><strong>{row.name}</strong><small>{row.code||'Academic subject'}</small></div></div>,
       <span className="subject-assignment-count" key={`count-${row.id}`}>{(row.classIds||[]).length} {(row.classIds||[]).length===1?'class':'classes'}</span>,
       <div className="subject-class-tags" key={`classes-${row.id}`}>{assignedClasses.length?assignedClasses.map(classItem=><span key={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</span>):<span className="subject-unassigned">No classes assigned</span>}</div>,
+      <span className={`teacher-status ${hasClasses?'active':'deactivated'}`} key={`status-${row.id}`}>{hasClasses?'Active':'Deactivated'}</span>,
       <div className="action-buttons subject-actions" key={`actions-${row.id}`}>
         <button className="table-action icon-only" title="Edit" aria-label={`Edit ${row.name}`} onClick={()=>edit(row)}><Pencil size={14}/></button>
         <button className="table-action danger icon-only" title="Delete" aria-label={`Delete ${row.name}`} onClick={()=>deleteSubject(row)}><Trash2 size={14}/></button>
@@ -763,7 +828,7 @@ function Subjects(){
     ];
   });
   return <>
-    <PageHeader title="Subject Management" subtitle="Organize subjects and their class assignments" action="Add Subject" onAction={openNew}/>
+    <PageHeader title="Subject Management" subtitle="Organize subjects and the classes they are taught in" action="Add Subject" onAction={openNew}/>
     {error&&!open&&<div className="alert error" role="alert">{error}</div>}
     <div className="stat-grid subject-summary">{summaries.map(({label,value,Icon,color})=><div className="stat-card" key={label}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
     <form className="subject-toolbar" onSubmit={e=>e.preventDefault()}>
@@ -779,7 +844,7 @@ function Subjects(){
     </FormModal>}
     <section className="panel subject-directory">
       <div className="subject-directory-head"><div><span>Academic structure</span><h3>Subjects and classes</h3></div><span>{filteredRows.length} of {rows.length} subjects</span></div>
-      {loading?<div className="subject-empty">Loading subjects...</div>:!rows.length?<div className="subject-empty">No active subjects yet. Add a subject and assign it to one or more classes.</div>:!filteredRows.length?<div className="subject-empty">No subjects match the selected search and filters.</div>:<Table headers={['Subject','Assignments','Classes','Actions']} rows={subjectRows}/>}
+      {loading?<div className="subject-empty">Loading subjects...</div>:!rows.length?<div className="subject-empty">No active subjects yet. Add a subject and assign it to one or more classes.</div>:!filteredRows.length?<div className="subject-empty">No subjects match the selected search and filters.</div>:<Table headers={['Subject','Class','Classes','Status','Actions']} rows={subjectRows}/>}
     </section>
   </>;
 }
@@ -895,7 +960,7 @@ function Teachers(){
   const [loading,setLoading]=useState(true);
   const [search,setSearch]=useState('');
   const [statusFilter,setStatusFilter]=useState('');
-  const [form,setForm]=useState({name:'',father_name:'',phone:'',email:'',address:'',username:'',password:'',classIds:[],subjectIds:[],active:true});
+  const [form,setForm]=useState({name:'',father_name:'',phone:'',email:'',address:'',password:'',classIds:[],subjectIds:[],active:true});
   const load=useCallback(async()=>{
     setLoading(true);
     try{const {data}=await api.get('/teachers');setRows(data);setError('');}
@@ -911,11 +976,11 @@ function Teachers(){
   const submit=async e=>{
     e.preventDefault();
     try{
-      const payload={...form,name:form.name.trim(),father_name:form.father_name.trim(),phone:form.phone.trim(),email:form.email.trim(),username:form.username.trim(),address:form.address.trim(),classIds:form.classIds.map(Number),subjectIds:form.subjectIds.map(Number)};
+      const payload={...form,name:form.name.trim(),father_name:form.father_name.trim(),phone:form.phone.trim(),email:form.email.trim(),address:form.address.trim(),classIds:form.classIds.map(Number),subjectIds:form.subjectIds.map(Number)};
       if(editing) await api.put(`/teachers/${editing}`,payload);
       else await api.post('/teachers',payload);
       setOpen(false);setEditing(null);setError('');
-      setForm({name:'',father_name:'',phone:'',email:'',address:'',username:'',password:'',classIds:[],subjectIds:[],active:true});
+      setForm({name:'',father_name:'',phone:'',email:'',address:'',password:'',classIds:[],subjectIds:[],active:true});
       setSearch('');setStatusFilter('');
       await load();
     }catch(e){setError(appError(e));}
@@ -923,40 +988,41 @@ function Teachers(){
   const edit=teacher=>{
     setEditing(teacher.id);
     setError('');
-    setForm({name:teacher.name||'',father_name:teacher.father_name||'',phone:teacher.phone||'',email:teacher.email||'',address:teacher.address||'',username:teacher.username||'',password:'',classIds:(teacher.classIds||[]).map(Number),subjectIds:(teacher.subjectIds||[]).map(Number),active:!!teacher.active});
+    setForm({name:teacher.name||'',father_name:teacher.father_name||'',phone:teacher.phone||'',email:teacher.email||'',address:teacher.address||'',password:'',classIds:(teacher.classIds||[]).map(Number),subjectIds:(teacher.subjectIds||[]).map(Number),active:!!teacher.active});
     setOpen(true);
   };
   const removeTeacher=async teacher=>{
-    if(!window.confirm(`Delete "${teacher.name}" account? They will lose access, but their assigned records will remain.`)) return;
+    if(!window.confirm(`Permanently delete "${teacher.name}"? Their account, login access, and assigned classes/subjects will be removed forever.`)) return;
     try{await api.delete(`/teachers/${teacher.id}`);await load();}
     catch(e){setError(appError(e));}
   };
   const createTeacher=()=>{
     setEditing(null);setError('');
-    setForm({name:'',father_name:'',phone:'',email:'',address:'',username:'',password:'',classIds:[],subjectIds:[],active:true});
+    setForm({name:'',father_name:'',phone:'',email:'',address:'',password:'',classIds:[],subjectIds:[],active:true});
     setOpen(true);
   };
   const toggle=(key,id)=>setForm(f=>({...f,[key]:f[key].includes(id)?f[key].filter(x=>x!==id):[...f[key],id]}));
+  const hasTeacherAssignment=teacher=>(teacher.classIds||[]).length>0||(teacher.subjectIds||[]).length>0;
   const filteredRows=rows.filter(teacher=>{
     const query=search.trim().toLowerCase();
-    const matchesSearch=!query||`${teacher.name||''} ${teacher.username||''} ${teacher.email||''} ${teacher.phone||''}`.toLowerCase().includes(query);
-    return matchesSearch&&(statusFilter===''||(statusFilter==='active'&&teacher.active)||(statusFilter==='inactive'&&!teacher.active));
+    const matchesSearch=!query||`${teacher.name||''} ${teacher.email||''} ${teacher.phone||''}`.toLowerCase().includes(query);
+    return matchesSearch&&(statusFilter===''||(statusFilter==='active'&&hasTeacherAssignment(teacher))||(statusFilter==='inactive'&&!hasTeacherAssignment(teacher)));
   });
   const summaries=[
     {label:'Teacher accounts',value:rows.length,Icon:Users,color:'blue'},
-    {label:'Active accounts',value:rows.filter(teacher=>teacher.active).length,Icon:GraduationCap,color:'green'},
-    {label:'Class assignments',value:rows.reduce((total,teacher)=>total+(teacher.classIds||[]).length,0),Icon:School,color:'purple'},
-    {label:'Subject assignments',value:rows.reduce((total,teacher)=>total+(teacher.subjectIds||[]).length,0),Icon:BookOpen,color:'orange'}
+    {label:'Assigned accounts',value:rows.filter(hasTeacherAssignment).length,Icon:GraduationCap,color:'green'},
+    {label:'Classes assigned',value:rows.reduce((total,teacher)=>total+(teacher.classIds||[]).length,0),Icon:School,color:'purple'},
+    {label:'Subjects assigned',value:rows.reduce((total,teacher)=>total+(teacher.subjectIds||[]).length,0),Icon:BookOpen,color:'orange'}
   ];
   const teacherRows=filteredRows.map(teacher=>{
     const assignedClasses=(teacher.classIds||[]).map(id=>classes.find(classItem=>Number(classItem.id)===Number(id))?.name).filter(Boolean);
     const assignedSubjects=(teacher.subjectIds||[]).map(id=>subjects.find(subject=>Number(subject.id)===Number(id))).filter(Boolean).map(subject=>subject.classNames?`${subject.name} - ${subject.classNames}`:subject.name);
     const assignmentTags=(items,label)=>items.length?<div className="teacher-assignment-tags">{items.slice(0,2).map(item=><span key={`${label}-${teacher.id}-${item}`}>{item}</span>)}{items.length>2&&<span className="teacher-more-tag">+{items.length-2}</span>}</div>:<span className="teacher-unassigned">No {label.toLowerCase()} assigned</span>;
     return [
-      <div className="teacher-name-cell" key={`name-${teacher.id}`}><span>{teacher.name?.charAt(0)?.toUpperCase()||'T'}</span><div><strong>{teacher.name}</strong><small>{teacher.username||'No username'}</small></div></div>,
+      <div className="teacher-name-cell" key={`name-${teacher.id}`}><span>{teacher.name?.charAt(0)?.toUpperCase()||'T'}</span><div><strong>{teacher.name}</strong></div></div>,
       <div className="teacher-contact-cell" key={`contact-${teacher.id}`}><strong>{teacher.email||'—'}</strong><small>{teacher.phone||'No phone provided'}</small></div>,
       <div className="teacher-assignment-cell" key={`assignments-${teacher.id}`}><div><small>Classes</small>{assignmentTags(assignedClasses,'classes')}</div><div><small>Subjects</small>{assignmentTags(assignedSubjects,'subjects')}</div></div>,
-      <span className={`teacher-status ${teacher.active?'active':'inactive'}`} key={`status-${teacher.id}`}>{teacher.active?'Active':'Inactive'}</span>,
+      <span className={`teacher-status ${hasTeacherAssignment(teacher)?'active':'deactivated'}`} key={`status-${teacher.id}`}>{hasTeacherAssignment(teacher)?'Active':'Deactivated'}</span>,
       <div className="action-buttons teacher-actions" key={`actions-${teacher.id}`}>
         <button className="table-action icon-only" title="Edit" aria-label={`Edit ${teacher.name}`} onClick={()=>edit(teacher)}><Pencil size={14}/></button>
         {teacher.active&&<button className="table-action danger icon-only" title="Delete" aria-label={`Delete ${teacher.name}`} onClick={()=>removeTeacher(teacher)}><Trash2 size={14}/></button>}
@@ -964,12 +1030,12 @@ function Teachers(){
     ];
   });
   return <>
-    <PageHeader title="Teacher Management" subtitle="Manage teacher accounts, access, and class/subject assignments" action="Create Account" onAction={createTeacher}/>
+    <PageHeader title="Teacher Management" subtitle="Manage teacher accounts, access, and assigned classes/subjects" action="Create Account" onAction={createTeacher}/>
     {error&&!open&&<div className="alert error" role="alert">{error}</div>}
     <div className="stat-grid teacher-summary">{summaries.map(({label,value,Icon,color})=><div className="stat-card" key={label}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
     <div className="teacher-toolbar">
-      <label className="teacher-search"><Search size={16}/><input aria-label="Search teachers" type="search" placeholder="Search name, username, email, or phone" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-      <label><span>Account status</span><select aria-label="Filter teachers by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="">All accounts</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+      <label className="teacher-search"><Search size={16}/><input aria-label="Search teachers" type="search" placeholder="Search name, email, or phone" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <label><span>Account status</span><select aria-label="Filter teachers by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="">All accounts</option><option value="active">Assigned (Active)</option><option value="inactive">Not assigned (Deactivated)</option></select></label>
       {(search||statusFilter)&&<button className="secondary" onClick={()=>{setSearch('');setStatusFilter('');}}>Reset</button>}
     </div>
     {open&&<FormModal title={editing?'Edit Teacher Account':'Create Teacher Account'} onClose={()=>{setOpen(false);setEditing(null);setError('');}} onSubmit={submit}>
@@ -978,7 +1044,6 @@ function Teachers(){
       <label>Father name<input value={form.father_name} onChange={e=>setForm({...form,father_name:e.target.value})}/></label>
       <label>Phone<input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required/></label>
-      <label>Username<input value={form.username} onChange={e=>setForm({...form,username:e.target.value})} required={!editing} disabled={!!editing}/></label>
       <PasswordInput label={editing?'New password (optional)':'Password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder={editing?'Leave blank to keep current password':'At least 12 characters'} required={!editing} minLength={12} maxLength={72}/>
       <label className="full-field">Address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
       <label className="full-field">Account status<select value={form.active?'active':'inactive'} onChange={e=>setForm({...form,active:e.target.value==='active'})}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
@@ -986,7 +1051,7 @@ function Teachers(){
     </FormModal>}
     <section className="panel teacher-directory">
       <div className="teacher-directory-head"><div><span>Staff directory</span><h3>Teacher accounts</h3></div><span>{filteredRows.length} of {rows.length} teachers{loading?' · Updating':''}</span></div>
-      {loading&&!rows.length?<div className="teacher-empty">Loading teacher accounts...</div>:error&&!rows.length?<div className="teacher-empty">Teacher accounts could not be loaded.</div>:!rows.length?<div className="teacher-empty">No teacher accounts found. Create an account to assign classes and subjects.</div>:!filteredRows.length?<div className="teacher-empty">No teachers match the current search or status filter.</div>:<Table headers={['Teacher','Contact','Assignments','Status','Actions']} rows={teacherRows}/>}
+      {loading&&!rows.length?<div className="teacher-empty">Loading teacher accounts...</div>:error&&!rows.length?<div className="teacher-empty">Teacher accounts could not be loaded.</div>:!rows.length?<div className="teacher-empty">No teacher accounts found. Create an account to assign classes and subjects.</div>:!filteredRows.length?<div className="teacher-empty">No teachers match the current search or status filter.</div>:<Table headers={['Teacher','Contact','Class','Status','Actions']} rows={teacherRows}/>}
     </section>
   </>;
 }
@@ -1399,20 +1464,20 @@ function TeacherResults({adminView=false}){
             <label className="result-search"><Search size={16}/><input aria-label="Search students" type="search" placeholder="Search name or roll" value={search} onChange={e=>setSearch(e.target.value)}/></label>
           </div>
         </div>
-        {!data.students.length?<div className="result-empty">No active students are enrolled in this class.</div>:!filteredStudents.length?<div className="result-empty">No students match this search.</div>:<Table headers={['Roll','Student','Obtained marks','Percentage','Entry status','WhatsApp']} rows={filteredStudents.map(student=>{
+        {!data.students.length?<div className="result-empty">No active students are enrolled in this class.</div>:!filteredStudents.length?<div className="result-empty">No students match this search.</div>:<Table headers={['Roll','Student','Obtained marks','Percentage','Entry status',...(adminView?['WhatsApp']:[])]} rows={filteredStudents.map(student=>{
           const valid=isValidMark(student.obtained_marks,data.assessment.total_marks);
           const hasValue=student.obtained_marks!==null&&student.obtained_marks!=='';
           const percentage=valid?`${(100*Number(student.obtained_marks)/Number(data.assessment.total_marks)).toFixed(1)}%`:'—';
           const saveStatus=student._saveStatus||'pending';
           const statusLabel=saveStatus==='saving'?'Saving...':saveStatus==='saved'?'Saved':saveStatus==='failed'?'Failed':valid?'Ready':hasValue?'Invalid':'Required';
           const statusKind=saveStatus==='failed'||(hasValue&&!valid)?'invalid':saveStatus==='saved'||valid?'entered':'pending';
-          return [student.roll_number,<div className="result-student-cell" key={`student-${student.id}`}><strong>{student.name}</strong><small>Student</small></div>,<input key={`mark-${student.id}`} className={`mark-input result-mark-input ${hasValue&&!valid?'invalid':''}`} aria-label={`Marks for ${student.name}`} type="text" inputMode="decimal" value={student.obtained_marks??''} disabled={!adminView&&selectedResultsComplete} onChange={e=>handleMarksChange(student.id,e.target.value)}/>,percentage,<span className={`result-entry-status ${statusKind}`} key={`status-${student.id}`}>{statusLabel}</span>,resultWhatsAppButton(student,data.assessment,saveStatus==='saved')];
+          return [student.roll_number,<div className="result-student-cell" key={`student-${student.id}`}><strong>{student.name}</strong><small>Student</small></div>,<input key={`mark-${student.id}`} className={`mark-input result-mark-input ${hasValue&&!valid?'invalid':''}`} aria-label={`Marks for ${student.name}`} type="text" inputMode="decimal" value={student.obtained_marks??''} disabled={!adminView&&selectedResultsComplete} onChange={e=>handleMarksChange(student.id,e.target.value)}/>,percentage,<span className={`result-entry-status ${statusKind}`} key={`status-${student.id}`}>{statusLabel}</span>,...(adminView?[resultWhatsAppButton(student,data.assessment,saveStatus==='saved')]:[])];
         })}/>}
       </section>
     </>}
   </>;
 }
-function TeacherMyResults(){
+function TeacherMyResults({role='teacher'}){
   const [assessments,setAssessments]=useState([]);
   const [assessmentId,setAssessmentId]=useState('');
   const [classFilter,setClassFilter]=useState('');
@@ -1487,13 +1552,13 @@ function TeacherMyResults(){
         <div><span>Present</span><strong>{presentStudents}</strong></div>
         <div><span>Absent</span><strong>{absentStudents}</strong></div>
       </div>
-      <Table headers={['Roll','Student','Marks Obtained','Total Marks','Status','WhatsApp']} rows={data.students.map(s=>[s.roll_number,s.name,s.obtained_marks??'—',data.assessment.total_marks,Number(s.obtained_marks)>0?'Present':'Absent',resultWhatsAppButton(s,data.assessment)])}/>
+      <Table headers={['Roll','Student','Marks Obtained','Total Marks','Percentage',...(role==='admin'?['WhatsApp']:[])]} rows={data.students.map(s=>{const t=Number(data.assessment.total_marks)||0;const o=Number(s.obtained_marks);return [s.roll_number,s.name,s.obtained_marks??'—',data.assessment.total_marks,o>0&&t>0?`${Math.round((o/t)*100)}%`:'—',...(role==='admin'?[resultWhatsAppButton(s,data.assessment)]:[])];})}/>
     </section>}
   </>;
 }
 function Profile({user,onUserUpdated}){
   const isTeacher=user.role==='teacher';
-  const [profile,setProfile]=useState({name:user.name,username:user.username,active:true});
+  const [profile,setProfile]=useState({name:user.name,email:user.email,active:true});
   const [assignments,setAssignments]=useState({classes:[],subjects:[]});
   const [loading,setLoading]=useState(isTeacher);
   const [saving,setSaving]=useState(false);
@@ -1501,7 +1566,7 @@ function Profile({user,onUserUpdated}){
   const [error,setError]=useState('');
   const [formError,setFormError]=useState('');
   const [success,setSuccess]=useState('');
-  const [form,setForm]=useState({name:'',father_name:'',phone:'',email:'',address:''});
+  const [form,setForm]=useState({name:'',father_name:'',phone:'',address:''});
   useEffect(()=>{
     if(!isTeacher)return;
     let mounted=true;
@@ -1520,7 +1585,6 @@ function Profile({user,onUserUpdated}){
       name:profile.name||'',
       father_name:profile.father_name||'',
       phone:profile.phone||'',
-      email:profile.email||'',
       address:profile.address||''
     });
     setFormError('');
@@ -1545,6 +1609,8 @@ function Profile({user,onUserUpdated}){
     }
   };
   const name=displayUserName(profile.name||user.name);
+  const hasAssignment=assignments.classes.length>0||assignments.subjects.length>0;
+  const statusLabel=hasAssignment?'Active':'Deactivated';
   const details=isTeacher?[
       ['Father / guardian name',profile.father_name],
       ['Phone',profile.phone],
@@ -1552,7 +1618,7 @@ function Profile({user,onUserUpdated}){
       ['Address',profile.address]
     ]:[
       ['Role',user.role],
-      ['Username',profile.username||user.username]
+      ['Email',profile.email||user.email||'—']
     ];
   return <>
     <div className="welcome-row">
@@ -1568,8 +1634,11 @@ function Profile({user,onUserUpdated}){
           <div className="profile-hero-copy">
             <span className="profile-eyebrow">ACCOUNT PROFILE</span>
             <h2>{name}</h2>
-            <p>{isTeacher?'Your profile and teaching assignments':'Account information'}</p>
+            <p>{isTeacher?'Your profile and teaching classes':'Account information'}</p>
           </div>
+          {isTeacher&&<div className="profile-hero-meta">
+            <span className={`teacher-status ${hasAssignment?'active':'deactivated'}`}>{statusLabel}</span>
+          </div>}
         </div>
         <div className="profile-section-heading">
           <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
@@ -1605,10 +1674,84 @@ function Profile({user,onUserUpdated}){
       {formError&&<div className="alert error full-field">{formError}</div>}
       <label>Name<input value={form.name} onChange={event=>setForm(current=>({...current,name:event.target.value}))} maxLength={150} required/></label>
       <label>Father / guardian name<input value={form.father_name} onChange={event=>setForm(current=>({...current,father_name:event.target.value}))} maxLength={150}/></label>
-      <label>Email<input type="email" value={form.email} onChange={event=>setForm(current=>({...current,email:event.target.value}))} maxLength={150} required/></label>
       <label>Phone<input value={form.phone} onChange={event=>setForm(current=>({...current,phone:event.target.value}))} maxLength={30}/></label>
       <label className="full-field">Address<input value={form.address} onChange={event=>setForm(current=>({...current,address:event.target.value}))} maxLength={1000}/></label>
     </FormModal>}
+    {!loading&&isTeacher&&<AccountSecurity email={profile.email} onAccountUpdated={email=>{
+      setProfile(current=>({...current,email}));
+      onUserUpdated({email});
+    }}/>}
+  </>;
+}
+
+function AccountSecurity({email,onAccountUpdated}){
+  const [open,setOpen]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  const [success,setSuccess]=useState('');
+  const [form,setForm]=useState({email:email||'',newPassword:'',confirmPassword:''});
+  const openEditor=()=>{
+    setForm({email:email||'',newPassword:'',confirmPassword:''});
+    setError('');
+    setSuccess('');
+    setOpen(true);
+  };
+  const save=async event=>{
+    event.preventDefault();
+    if(form.newPassword!==form.confirmPassword){
+      setError('New passwords do not match');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try{
+      const {data}=await api.put('/auth/account',{
+        email:form.email.trim(),
+        newPassword:form.newPassword
+      });
+      onAccountUpdated(data.email);
+      setSuccess(data.message);
+      setOpen(false);
+    }catch(requestError){
+      setError(appError(requestError));
+    }finally{
+      setSaving(false);
+    }
+  };
+  return <>
+    <section className="panel profile-card profile-details-card profile-security-card">
+      <div className="profile-security-heading">
+        <div className="profile-security-icon"><ShieldCheck size={20}/></div>
+        <div className="profile-security-heading-copy">
+          <span>ACCOUNT ACCESS</span>
+          <h3>Login &amp; Security</h3>
+          <p>Manage the email and password you use to sign in</p>
+        </div>
+      </div>
+      <div className="profile-security-content">
+        <div className="profile-security-email">
+          <div className="profile-security-email-icon"><Mail size={17}/></div>
+          <div><span>Sign-in email</span><strong>{email||'—'}</strong></div>
+        </div>
+        <button type="button" className="primary profile-security-button" onClick={openEditor}>
+          <Key size={16}/>Update Login Details
+        </button>
+      </div>
+      {success&&<div className="alert success" role="status">{success}</div>}
+    </section>
+    {open&&<div className="modal-backdrop"><form className="modal" onSubmit={save}>
+      <div className="modal-head"><h3>Update Login Details</h3><button type="button" onClick={()=>setOpen(false)} disabled={saving}><X size={18}/></button></div>
+      <div className="form-grid">
+        {error&&<div className="full-field alert error" role="alert">{error}</div>}
+        <label className="full-field">Email<input type="email" value={form.email} onChange={event=>setForm(current=>({...current,email:event.target.value}))} autoComplete="email" maxLength={150} required/></label>
+        <PasswordInput label="New password" value={form.newPassword} onChange={event=>setForm(current=>({...current,newPassword:event.target.value}))} autoComplete="new-password" maxLength={72}/>
+        <PasswordInput label="Confirm new password" value={form.confirmPassword} onChange={event=>setForm(current=>({...current,confirmPassword:event.target.value}))} autoComplete="new-password" maxLength={72}/>
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="secondary" onClick={()=>setOpen(false)} disabled={saving}>Cancel</button>
+        <button className="primary" disabled={saving}>{saving?'Saving...':'Save login details'}</button>
+      </div>
+    </form></div>}
   </>;
 }
 
@@ -1785,10 +1928,14 @@ function StudentResults(){
   </>;
 }
 
-function StudentProfile({user}){
+function StudentProfile({user,onUserUpdated}){
   const [profile,setProfile]=useState(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
+  const [editing,setEditing]=useState(false);
+  const [editForm,setEditForm]=useState({name:'',father_name:'',address:''});
+  const [editError,setEditError]=useState('');
+  const [saved,setSaved]=useState('');
   useEffect(()=>{
     let active=true;
     api.get('/student/profile')
@@ -1801,26 +1948,60 @@ function StudentProfile({user}){
   if(loading&&!profile)return <Loading/>;
   const name=displayUserName(profile?.name||user.name);
   const subjects=profile?.subjects||[];
-  const formatDate=value=>value?new Date(`${String(value).slice(0,10)}T00:00:00`).toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'}):'—';
+  const formatDate=value=>{
+    if(!value)return '—';
+    const date=new Date(`${String(value).slice(0,10)}T00:00:00`);
+    return Number.isNaN(date.getTime())?'—':date.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
+  };
   const joinedOn=profile?.class_joined_on||(profile?.admission_date?String(profile.admission_date).slice(0,10):null);
-  const statusLabel={active:'Active',inactive:'Inactive',completed:'Completed'}[profile?.status]||profile?.status||'Active';
-  const details=[
-    ['Class',`${profile?.class_name||'—'}${profile?.section?` · ${profile.section}`:''}`],
-    ['Roll number',profile?.roll_number],
-    ['Registration number',profile?.registration_number],
-    ['Serial number',profile?.serial_number],
-    ['Date of birth',formatDate(profile?.date_of_birth)],
-    ['Gender',profile?.gender||'—'],
-    ['Father / guardian',profile?.father_name],
-    ['Guardian phone',profile?.guardian_phone],
-    ['Student phone',profile?.student_phone],
-    ['Email',profile?.email],
-    ['Username',profile?.username],
-    ['Admission date',formatDate(profile?.admission_date)],
-    ['Address',profile?.address||'—','profile-address']
+  const hasAssignment=Boolean(profile?.class_id||profile?.class_name)||subjects.length>0;
+  const statusLabel=hasAssignment?'Active':'Deactivated';
+  const orDash=value=>value||'—';
+  const infoGroups=[
+    {title:'Identity',Icon:ShieldCheck,rows:[
+      ['Roll number',orDash(profile?.roll_number)],
+      ['Date of birth',formatDate(profile?.date_of_birth)],
+      ['Gender',orDash(profile?.gender)]
+    ]},
+    {title:'Family & contact',Icon:Users,rows:[
+      ['Father / guardian',orDash(profile?.father_name)],
+      ['Guardian phone',orDash(profile?.guardian_phone)],
+      ['Student phone',orDash(profile?.student_phone)],
+      ['Email',orDash(profile?.email)]
+    ]},
+    {title:'Academic record',Icon:GraduationCap,rows:[
+      ['Class',`${profile?.class_name||'—'}${profile?.section?` · Section ${profile.section}`:''}`],
+      ['Admission date',formatDate(profile?.admission_date)],
+      ['Address',orDash(profile?.address),'profile-address']
+    ]}
   ];
+  const openEdit=()=>{
+    setSaved('');setEditError('');
+    setEditForm({
+      name:profile?.name||'',
+      father_name:profile?.father_name||'',
+      address:profile?.address||''
+    });
+    setEditing(true);
+  };
+  const saveProfile=async e=>{
+    e.preventDefault();
+    try{
+      const response=await api.put('/student/profile',editForm);
+      setSaved(response.data.message||'Profile updated successfully');
+      setEditError('');
+      setEditing(false);
+      const refreshed=await api.get('/student/profile');
+      setProfile(refreshed.data);
+      onUserUpdated({name:editForm.name});
+    }catch(requestError){setEditError(appError(requestError));}
+  };
   return <>
-    <div className="welcome-row"><div><span>Student Portal</span><h1>My Profile</h1><p>Your class, courses, and account details</p></div></div>
+    <div className="welcome-row">
+      <div><span>Student Portal</span><h1>My Profile</h1><p>Your class, courses, and account details</p></div>
+      <button type="button" className="primary" onClick={openEdit}><Pencil size={17}/>Edit Profile</button>
+    </div>
+    {saved&&<div className="alert success" role="status">{saved}</div>}
     <section className="panel profile-card profile-details-card">
       <div className="profile-hero">
         <div className="profile-avatar">{name?.charAt(0)||'S'}</div>
@@ -1830,7 +2011,7 @@ function StudentProfile({user}){
           <p>{`Class ${profile?.class_name||'—'}${profile?.section?` · Section ${profile.section}`:''} · Roll ${profile?.roll_number||'—'}`}</p>
         </div>
         <div className="profile-hero-meta">
-          <span className={`student-status ${profile?.status||'active'}`}>{statusLabel}</span>
+          <span className={`student-status ${hasAssignment?'active':'deactivated'}`}>{statusLabel}</span>
           <div className="profile-hero-meta-item"><span>ENROLLED SINCE</span><strong>{formatDate(joinedOn)}</strong></div>
         </div>
       </div>
@@ -1849,12 +2030,29 @@ function StudentProfile({user}){
       </div>
       {!subjects.length&&<div className="student-empty">No courses assigned yet.</div>}
     </section>
-    <section className="panel profile-card profile-details-card">
+    <section className="panel profile-card profile-details-card profile-info-card">
       <div className="profile-section-heading"><div><h3>Personal information</h3><p>Details from your school record</p></div></div>
-      <div className="profile-info-list">
-        {details.map(([label,value,extra])=><div className={`profile-info-row${extra?` ${extra}`:''}`} key={label}><span>{label}</span><strong>{value||'—'}</strong></div>)}
+      <div className="profile-info-groups">
+        {infoGroups.map(({title,Icon,rows})=>(
+          <div className="profile-info-group" key={title}>
+            <div className="profile-info-group-head"><Icon size={15}/><span>{title}</span></div>
+            <div className="profile-info-list">
+              {rows.map(([label,value,extra])=><div className={`profile-info-row${extra?` ${extra}`:''}`} key={label}><span>{label}</span><strong>{value||'—'}</strong></div>)}
+            </div>
+          </div>
+        ))}
       </div>
     </section>
+    <AccountSecurity email={profile?.email} onAccountUpdated={email=>{
+      setProfile(current=>({...current,email}));
+      onUserUpdated({email});
+    }}/>
+    {editing&&<FormModal title="Edit profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
+      {editError&&<div className="full-field alert error" role="alert">{editError}</div>}
+      <label>Name<input value={editForm.name} onChange={e=>setEditForm({...editForm,name:e.target.value})} required maxLength={150}/></label>
+      <label>Father / guardian<input value={editForm.father_name} onChange={e=>setEditForm({...editForm,father_name:e.target.value})} maxLength={150}/></label>
+      <label className="full-field">Address<textarea value={editForm.address} onChange={e=>setEditForm({...editForm,address:e.target.value})} rows={3} maxLength={1000}/></label>
+    </FormModal>}
   </>;
 }
 

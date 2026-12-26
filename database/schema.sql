@@ -223,5 +223,6 @@ CREATE TABLE activity_logs (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+
 INSERT INTO roles(name) VALUES ('admin'), ('teacher'), ('student');
 INSERT INTO academic_sessions(name, is_current) VALUES ('2026-2027', TRUE);

@@ -33,7 +33,11 @@ function isValidAccountPassword(password) {
   return typeof password==='string'&&password.length>=12&&Buffer.byteLength(password,'utf8')<=72;
 }
 
-function isValidStudentEmail(email) {
+function isValidPasswordChange(password) {
+  return typeof password==='string'&&password.length>0&&Buffer.byteLength(password,'utf8')<=72;
+}
+
+function isValidEmail(email) {
   return typeof email==='string'&&email.length<=150&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
@@ -42,34 +46,34 @@ async function studentEmailTaken(connection, email, excludeUserId) {
   return rows.length > 0;
 }
 
-async function uniqueStudentUsername(connection, email, excludeUserId) {
+async function uniqueAccountUsername(connection, email) {
   const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 90) || 'student';
   const root = base.length >= 3 ? base : `${base}${Date.now().toString().slice(-6)}`;
   let candidate = root.slice(0, 100);
   for (let suffix = 2; suffix < 500; suffix++) {
-    const [rows] = await connection.execute('SELECT id FROM users WHERE username=? AND id<>? LIMIT 1', [candidate, excludeUserId || 0]);
+    const [rows] = await connection.execute('SELECT id FROM users WHERE username=? LIMIT 1', [candidate]);
     if (!rows.length) return candidate;
     candidate = `${root.slice(0, 95)}-${suffix}`;
   }
-  throw new Error('Unable to allocate a unique username');
+  throw new Error('Unable to allocate an internal account identifier');
 }
 
 async function createStudentUser(connection, { email, password, fullName }) {
   const [roles] = await connection.execute("SELECT id FROM roles WHERE name='student' LIMIT 1");
   if (!roles.length) throw new Error('Student role is not configured');
-  const username = await uniqueStudentUsername(connection, email);
+  const username = await uniqueAccountUsername(connection, email);
   const [user] = await connection.execute(
     'INSERT INTO users(role_id,username,password_hash,full_name,email,active) VALUES (?,?,?,?,?,TRUE)',
     [roles[0].id, username, await bcrypt.hash(password, 12), fullName, email]
   );
-  return { userId: user.insertId, username };
+  return { userId: user.insertId };
 }
 
 async function findStudentForUser(executor, userId) {
   const [rows] = await executor.execute(`
     SELECT s.id,s.serial_number,s.roll_number,s.registration_number,s.name,s.father_name,s.gender,
       s.date_of_birth,s.admission_date,s.address,s.status,s.guardian_phone,s.student_phone,s.monthly_fee,
-      c.id class_id,c.name class_name,c.section,u.username,u.email
+      c.id class_id,c.name class_name,c.section,u.email
     FROM students s
     LEFT JOIN classes c ON c.id=s.class_id
     JOIN users u ON u.id=s.user_id
@@ -113,25 +117,24 @@ app.get('/api/health', async (req, res) => {
 
 app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
-  const username = typeof req.body.username === 'string' ? req.body.username.trim().toLowerCase() : '';
   const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body.password === 'string' ? req.body.password : '';
 
   if (!name || name.length > 150) return res.status(400).json({ message: 'Name is required and must be 150 characters or fewer' });
-  if (!/^[a-z0-9._-]{3,100}$/.test(username)) return res.status(400).json({ message: 'Username must be 3-100 characters and use letters, numbers, dots, underscores, or hyphens' });
   if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address' });
   if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) return res.status(400).json({ message: 'Password must be at least 8 characters and no more than 72 bytes' });
 
   const passwordHash = await bcrypt.hash(password, 12);
   const connection = await db.getConnection();
   try {
-    const [existing] = await connection.execute('SELECT id FROM users WHERE username=? OR email=? LIMIT 1', [username, email]);
-    if (existing.length) return res.status(409).json({ message: 'An account with that username or email already exists' });
+    const [existing] = await connection.execute('SELECT id FROM users WHERE LOWER(email)=? LIMIT 1', [email]);
+    if (existing.length) return res.status(409).json({ message: 'An account with that email already exists' });
 
     const [roles] = await connection.execute("SELECT id FROM roles WHERE name='teacher' LIMIT 1");
     if (!roles.length) throw new Error('Teacher role is not configured');
 
     await connection.beginTransaction();
+    const username = await uniqueAccountUsername(connection, email);
     const [user] = await connection.execute(
       'INSERT INTO users(role_id,username,password_hash,full_name,email) VALUES (?,?,?,?,?)',
       [roles[0].id, username, passwordHash, name, email]
@@ -141,7 +144,7 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
     res.status(201).json({ message: 'Account created. You can now sign in.' });
   } catch (error) {
     await connection.rollback();
-    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'An account with that username or email already exists' });
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'An account with that email already exists' });
     next(error);
   } finally {
     connection.release();
@@ -150,33 +153,68 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
 
 app.post('/api/auth/login', async (req, res, next) => {
   try {
-    const identifier = (req.body.username || req.body.email || '').trim().toLowerCase();
-    const { password } = req.body;
-    if (!identifier || !password) return res.status(400).json({ message: 'Email or username and password are required' });
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (!email || !password) return res.status(400).json({ message: 'Email and password are required' });
     const [rows] = await db.execute(
-      `SELECT u.*, r.name AS role FROM users u JOIN roles r ON r.id=u.role_id WHERE (LOWER(u.username)=? OR LOWER(u.email)=?) AND u.active=TRUE`,
-      [identifier, identifier]
+      `SELECT u.*, r.name AS role FROM users u JOIN roles r ON r.id=u.role_id WHERE LOWER(u.email)=? AND u.active=TRUE`,
+      [email]
     );
-    if (!rows.length || !(await bcrypt.compare(password, rows[0].password_hash))) {
-      return res.status(401).json({ message: 'Invalid username or password' });
+    if (rows.length !== 1 || !(await bcrypt.compare(password, rows[0].password_hash))) {
+      return res.status(401).json({ message: 'Invalid email or password' });
     }
     const user = rows[0];
     const token = jwt.sign({ id: user.id, role: user.role, name: user.full_name }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
     await logActivity(user.id, 'login', `Logged in from ${req.ip}`);
-    res.json({ token, user: { id: user.id, name: user.full_name, role: user.role, username: user.username } });
+    res.json({ token, user: { id: user.id, name: user.full_name, role: user.role, email: user.email } });
   } catch (error) { next(error); }
 });
 
 app.post('/api/auth/change-password', authenticate, async (req, res, next) => {
   try {
-    if (req.user.role === 'student') return res.status(403).json({ message: 'Students cannot change their own password. Ask the admin to update it.' });
-    const { currentPassword, newPassword } = req.body;
-    if (!newPassword || newPassword.length < 8) return res.status(400).json({ message: 'New password must be at least 8 characters' });
+    const body = req.body || {};
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    if (!newPassword || Buffer.byteLength(newPassword, 'utf8') > 72) return res.status(400).json({ message: 'New password is required and must be no more than 72 bytes' });
     const [rows] = await db.execute('SELECT password_hash FROM users WHERE id=?', [req.user.id]);
     if (!rows.length || !(await bcrypt.compare(currentPassword, rows[0].password_hash))) return res.status(400).json({ message: 'Current password is incorrect' });
     await db.execute('UPDATE users SET password_hash=? WHERE id=?', [await bcrypt.hash(newPassword, 12), req.user.id]);
     res.json({ message: 'Password changed successfully' });
   } catch (error) { next(error); }
+});
+
+app.put('/api/auth/account', authenticate, authorize('teacher','student'), async (req,res,next)=>{
+  const body=req.body||{};
+  const email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
+  const newPassword=typeof body.newPassword==='string'?body.newPassword:'';
+  if(!isValidEmail(email)) return res.status(400).json({message:'Enter a valid email address'});
+  if(!isValidPasswordChange(newPassword)) return res.status(400).json({message:'New password is required and must be no more than 72 bytes'});
+
+  const connection=await db.getConnection();
+  try{
+    await connection.beginTransaction();
+    const [users]=await connection.execute('SELECT email FROM users WHERE id=? AND active=TRUE LIMIT 1',[req.user.id]);
+    if(!users.length){
+      await connection.rollback();
+      return res.status(404).json({message:'Account not found'});
+    }
+    const [existingEmails]=await connection.execute('SELECT id FROM users WHERE LOWER(email)=? AND id<>? LIMIT 1',[email,req.user.id]);
+    if(existingEmails.length){
+      await connection.rollback();
+      return res.status(409).json({message:'This email is already used by another account'});
+    }
+    const [profiles]=req.user.role==='teacher'
+      ?await connection.execute('SELECT id FROM teachers WHERE user_id=? AND active=TRUE LIMIT 1',[req.user.id])
+      :await connection.execute('SELECT id FROM students WHERE user_id=? LIMIT 1',[req.user.id]);
+    if(!profiles.length){
+      await connection.rollback();
+      return res.status(404).json({message:`${req.user.role==='teacher'?'Teacher':'Student'} profile not found`});
+    }
+    await connection.execute('UPDATE users SET email=?,password_hash=? WHERE id=?',[email,await bcrypt.hash(newPassword,12),req.user.id]);
+    if(req.user.role==='teacher') await connection.execute('UPDATE teachers SET email=? WHERE user_id=?',[email,req.user.id]);
+    await connection.commit();
+    res.json({message:'Login details updated successfully',email});
+  }catch(error){await connection.rollback();next(error);}finally{connection.release();}
 });
 
 app.get('/api/student/profile', authenticate, authorize('student'), async (req,res,next)=>{
@@ -194,6 +232,23 @@ app.get('/api/student/profile', authenticate, authorize('student'), async (req,r
     }
     const joinedOn=classJoinedOn||(student.admission_date?String(student.admission_date).slice(0,10):null);
     res.json({...student,subjects,class_joined_on:joinedOn});
+  }catch(error){next(error);}
+});
+
+app.put('/api/student/profile', authenticate, authorize('student'), async (req,res,next)=>{
+  try{
+    const body=req.body||{};
+    const name=typeof body.name==='string'?body.name.trim():'';
+    const fatherName=typeof body.father_name==='string'?body.father_name.trim():'';
+    const address=typeof body.address==='string'?body.address.trim():'';
+    if(!name||name.length>150) return res.status(400).json({message:'Name is required and must be 150 characters or fewer'});
+    if(fatherName.length>150) return res.status(400).json({message:'Father name must be 150 characters or fewer'});
+    if(address.length>1000) return res.status(400).json({message:'Address must be 1000 characters or fewer'});
+    const student=await findStudentForUser(db,req.user.id);
+    if(!student) return res.status(404).json({message:'Student profile not found'});
+    await db.execute('UPDATE students SET name=?,father_name=?,address=? WHERE id=?',[name,fatherName||null,address||null,student.id]);
+    await db.execute('UPDATE users SET full_name=? WHERE id=?',[name,req.user.id]);
+    res.json({message:'Profile updated successfully'});
   }catch(error){next(error);}
 });
 
@@ -403,7 +458,7 @@ app.delete('/api/classes/:id', authenticate, authorize('admin'), async (req, res
 app.get('/api/students', authenticate, authorize('admin'), async (req, res, next) => {
   try {
     let sql = `SELECT s.*, c.name AS class_name,
-      u.username account_username, u.email account_email,
+      u.email account_email,
       (SELECT JSON_ARRAYAGG(ss.subject_id) FROM student_subjects ss WHERE ss.student_id=s.id) AS subject_ids
       FROM students s LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id WHERE 1=1`;
     const params = [];
@@ -446,7 +501,7 @@ app.post('/api/students', authenticate, authorize('admin'), async (req, res, nex
   if(!['active','inactive','completed'].includes(status)) return res.status(400).json({message:'Student status must be active, inactive, or completed'});
   const email=typeof s.email==='string'?s.email.trim().toLowerCase():'';
   const password=typeof s.password==='string'?s.password:'';
-  if(!isValidStudentEmail(email)) return res.status(400).json({message:'Enter a valid student email address'});
+  if(!isValidEmail(email)) return res.status(400).json({message:'Enter a valid student email address'});
   if(!password) return res.status(400).json({message:'Portal password is required'});
   if(Buffer.byteLength(password,'utf8')>72) return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
   const requestedSubjects=s.subject_ids??[];
@@ -501,7 +556,7 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
     }
     const linkedUserId=existing[0].user_id?Number(existing[0].user_id):null;
     if(!linkedUserId){
-      if(!isValidStudentEmail(email)){
+      if(!isValidEmail(email)){
         await connection.rollback();
         return res.status(400).json({message:'Enter a valid student email address'});
       }
@@ -518,7 +573,7 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
         return res.status(409).json({message:'An account with that email already exists'});
       }
     }else{
-      if(email&&!isValidStudentEmail(email)){
+      if(email&&!isValidEmail(email)){
         await connection.rollback();
         return res.status(400).json({message:'Enter a valid student email address'});
       }
@@ -616,12 +671,12 @@ app.post('/api/students/:id/account', authenticate, authorize('admin'), async (r
     }
     if(students[0].user_id){
       const linkedUserId=Number(students[0].user_id);
-      if(email&&!isValidStudentEmail(email)){await connection.rollback();return res.status(400).json({message:'Enter a valid student email address'});}
+      if(email&&!isValidEmail(email)){await connection.rollback();return res.status(400).json({message:'Enter a valid student email address'});}
       if(email&&await studentEmailTaken(connection,email,linkedUserId)){await connection.rollback();return res.status(409).json({message:'An account with that email already exists'});}
       await connection.execute('UPDATE users SET password_hash=?,active=TRUE WHERE id=?',[await bcrypt.hash(password,12),linkedUserId]);
       if(email) await connection.execute('UPDATE users SET email=? WHERE id=?',[email,linkedUserId]);
     }else{
-      if(!isValidStudentEmail(email)){await connection.rollback();return res.status(400).json({message:'Enter a valid student email address'});}
+      if(!isValidEmail(email)){await connection.rollback();return res.status(400).json({message:'Enter a valid student email address'});}
       if(await studentEmailTaken(connection,email)){await connection.rollback();return res.status(409).json({message:'An account with that email already exists'});}
       const {userId}=await createStudentUser(connection,{email,password,fullName:students[0].name});
       await connection.execute('UPDATE students SET user_id=? WHERE id=?',[userId,students[0].id]);
@@ -698,11 +753,32 @@ app.put('/api/subjects/:id', authenticate, authorize('admin'), async (req,res,ne
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 app.delete('/api/subjects/:id', authenticate, authorize('admin'), async (req,res,next)=>{
+  const connection=await db.getConnection();
   try {
-    const [result]=await db.execute('UPDATE subjects SET active=FALSE WHERE id=? AND active=TRUE',[req.params.id]);
-    if(!result.affectedRows) return res.status(404).json({message:'Active subject not found'});
-    res.json({message:'Subject deleted'});
-  } catch(error){next(error);}
+    const subjectId=Number(req.params.id);
+    if(!Number.isInteger(subjectId)||subjectId<=0){
+      return res.status(400).json({message:'Select a valid subject'});
+    }
+    await connection.beginTransaction();
+    const [subjects]=await connection.execute('SELECT id FROM subjects WHERE id=?',[subjectId]);
+    if(!subjects.length){
+      await connection.rollback();
+      return res.status(404).json({message:'Subject not found'});
+    }
+    const [assessmentIds]=await connection.execute('SELECT id FROM assessments WHERE subject_id=?',[subjectId]);
+    if(assessmentIds.length){
+      const placeholders=assessmentIds.map(()=>'?').join(',');
+      const ids=assessmentIds.map(item=>item.id);
+      await connection.execute(`DELETE FROM results WHERE assessment_id IN (${placeholders})`,ids);
+    }
+    await connection.execute('DELETE FROM assessments WHERE subject_id=?',[subjectId]);
+    await connection.execute('DELETE FROM class_subjects WHERE subject_id=?',[subjectId]);
+    await connection.execute('DELETE FROM teacher_subject_assignments WHERE subject_id=?',[subjectId]);
+    await connection.execute('DELETE FROM student_subjects WHERE subject_id=?',[subjectId]);
+    await connection.execute('DELETE FROM subjects WHERE id=?',[subjectId]);
+    await connection.commit();
+    res.json({message:'Subject permanently deleted with its tests and marks'});
+  } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 
 app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (req,res,next)=>{
@@ -736,7 +812,7 @@ app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (r
 
 app.get('/api/teacher/profile', authenticate, authorize('teacher'), async (req,res,next)=>{
   try{
-    const [rows]=await db.execute(`SELECT t.name,t.father_name,t.phone,t.email,t.address,t.active,u.username
+    const [rows]=await db.execute(`SELECT t.name,t.father_name,t.phone,t.email,t.address,t.active
       FROM teachers t JOIN users u ON u.id=t.user_id
       WHERE t.user_id=? AND t.active=TRUE AND u.active=TRUE LIMIT 1`,[req.user.id]);
     if(!rows.length) return res.status(404).json({message:'Teacher profile not found'});
@@ -749,50 +825,56 @@ app.put('/api/teacher/profile', authenticate, authorize('teacher'), async (req,r
   const name=typeof body.name==='string'?body.name.trim():'';
   const fatherName=typeof body.father_name==='string'?body.father_name.trim():'';
   const phone=typeof body.phone==='string'?body.phone.trim():'';
-  const email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
   const address=typeof body.address==='string'?body.address.trim():'';
   if(!name||name.length>150) return res.status(400).json({message:'Name is required and must be 150 characters or fewer'});
   if(fatherName.length>150) return res.status(400).json({message:'Father name must be 150 characters or fewer'});
   if(phone.length>30) return res.status(400).json({message:'Phone must be 30 characters or fewer'});
-  if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
   if(address.length>1000) return res.status(400).json({message:'Address must be 1000 characters or fewer'});
   const connection=await db.getConnection();
   try{
     await connection.beginTransaction();
-    const [teachers]=await connection.execute(`SELECT t.id,u.username FROM teachers t JOIN users u ON u.id=t.user_id
+    const [teachers]=await connection.execute(`SELECT t.id,t.email FROM teachers t JOIN users u ON u.id=t.user_id
       WHERE t.user_id=? AND t.active=TRUE AND u.active=TRUE LIMIT 1`,[req.user.id]);
     if(!teachers.length){
       await connection.rollback();
       return res.status(404).json({message:'Teacher profile not found'});
     }
-    const [existingEmails]=await connection.execute('SELECT id FROM users WHERE LOWER(email)=? AND id<>? LIMIT 1',[email,req.user.id]);
-    if(existingEmails.length){
+    if(typeof body.email==='string'&&body.email.trim().toLowerCase()!==String(teachers[0].email||'').toLowerCase()){
       await connection.rollback();
-      return res.status(409).json({message:'This email is already used by another account'});
+      return res.status(400).json({message:'Use Login & Security to change your sign-in email'});
     }
-    await connection.execute('UPDATE teachers SET name=?,father_name=?,phone=?,email=?,address=? WHERE id=?',[name,fatherName||null,phone||null,email,address||null,teachers[0].id]);
-    await connection.execute('UPDATE users SET full_name=?,email=?,phone=? WHERE id=?',[name,email,phone||null,req.user.id]);
+    await connection.execute('UPDATE teachers SET name=?,father_name=?,phone=?,address=? WHERE id=?',[name,fatherName||null,phone||null,address||null,teachers[0].id]);
+    await connection.execute('UPDATE users SET full_name=?,phone=? WHERE id=?',[name,phone||null,req.user.id]);
     await connection.commit();
-    res.json({message:'Profile updated successfully',profile:{name,father_name:fatherName,phone,email,address,active:true,username:teachers[0].username}});
+    res.json({message:'Profile updated successfully',profile:{name,father_name:fatherName,phone,email:teachers[0].email,address,active:true}});
   }catch(error){await connection.rollback();next(error);}finally{connection.release();}
 });
 
-app.get('/api/teachers', authenticate, authorize('admin'), async (req,res,next)=>{ try { const [rows]=await db.execute(`SELECT t.*,u.username,
+app.get('/api/teachers', authenticate, authorize('admin'), async (req,res,next)=>{ try { const [rows]=await db.execute(`SELECT t.*,
   (SELECT JSON_ARRAYAGG(class_id) FROM (SELECT class_id FROM teacher_class_assignments WHERE teacher_id=t.id) ca) AS class_ids,
   (SELECT JSON_ARRAYAGG(subject_id) FROM (SELECT subject_id FROM teacher_subject_assignments WHERE teacher_id=t.id) sa) AS subject_ids
-  FROM teachers t LEFT JOIN users u ON u.id=t.user_id ORDER BY t.name`);
+  FROM teachers t LEFT JOIN users u ON u.id=t.user_id WHERE t.active=TRUE ORDER BY t.name`);
   const parseIds=(value)=>{ if(Array.isArray(value)) return value; if(typeof value==='string'){try{return JSON.parse(value)||[];}catch{return []}} return []; };
   res.json(rows.map(r=>({...r,classIds:parseIds(r.class_ids),subjectIds:parseIds(r.subject_ids)}))); } catch(error){next(error);} });
 app.post('/api/teachers', authenticate, authorize('admin'), async (req,res,next)=>{
   const t=req.body||{};
+  const email=typeof t.email==='string'?t.email.trim().toLowerCase():'';
+  if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
   if(!isValidAccountPassword(t.password)) return res.status(400).json({message:'Teacher password must be at least 12 characters and no more than 72 bytes'});
   const connection=await db.getConnection();
   try {
     await connection.beginTransaction();
     const [role]=await connection.execute("SELECT id FROM roles WHERE name='teacher'");
+    if(!role.length) throw new Error('Teacher role is not configured');
+    const [existingEmails]=await connection.execute('SELECT id FROM users WHERE LOWER(email)=? LIMIT 1',[email]);
+    if(existingEmails.length){
+      await connection.rollback();
+      return res.status(409).json({message:'This email is already used by another account'});
+    }
     const hash=await bcrypt.hash(t.password,12);
-    const [u]=await connection.execute('INSERT INTO users(role_id,username,password_hash,full_name,email,phone) VALUES (?,?,?,?,?,?)',[role[0].id,t.username,hash,t.name,t.email,t.phone]);
-    const [teacher]=await connection.execute('INSERT INTO teachers(user_id,name,father_name,phone,email,address) VALUES (?,?,?,?,?,?)',[u.insertId,t.name,t.father_name,t.phone,t.email,t.address]);
+    const username=await uniqueAccountUsername(connection,email);
+    const [u]=await connection.execute('INSERT INTO users(role_id,username,password_hash,full_name,email,phone) VALUES (?,?,?,?,?,?)',[role[0].id,username,hash,t.name,email,t.phone]);
+    const [teacher]=await connection.execute('INSERT INTO teachers(user_id,name,father_name,phone,email,address) VALUES (?,?,?,?,?,?)',[u.insertId,t.name,t.father_name,t.phone,email,t.address]);
     for(const classId of t.classIds||[]) await connection.execute('INSERT IGNORE INTO teacher_class_assignments VALUES (?,?)',[teacher.insertId,classId]);
     for(const subjectId of t.subjectIds||[]) await connection.execute('INSERT IGNORE INTO teacher_subject_assignments VALUES (?,?)',[teacher.insertId,subjectId]);
     await connection.commit(); res.status(201).json({id:teacher.insertId,message:'Teacher created'});
@@ -800,18 +882,25 @@ app.post('/api/teachers', authenticate, authorize('admin'), async (req,res,next)
 });
 app.put('/api/teachers/:id', authenticate, authorize('admin'), async (req,res,next)=>{
   const t=req.body||{};
+  const email=typeof t.email==='string'?t.email.trim().toLowerCase():'';
+  if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
   if(t.password&&!isValidAccountPassword(t.password)) return res.status(400).json({message:'New password must be at least 12 characters and no more than 72 bytes'});
   const connection=await db.getConnection();
   try {
     await connection.beginTransaction();
     const [teachers]=await connection.execute('SELECT user_id FROM teachers WHERE id=?',[req.params.id]);
     if(!teachers.length) return res.status(404).json({message:'Teacher not found'});
-    await connection.execute('UPDATE teachers SET name=?,father_name=?,phone=?,email=?,address=?,active=? WHERE id=?',[t.name,t.father_name||null,t.phone||null,t.email||null,t.address||null,t.active===false?false:true,req.params.id]);
+    const [existingEmails]=await connection.execute('SELECT id FROM users WHERE LOWER(email)=? AND id<>? LIMIT 1',[email,teachers[0].user_id||0]);
+    if(existingEmails.length){
+      await connection.rollback();
+      return res.status(409).json({message:'This email is already used by another account'});
+    }
+    await connection.execute('UPDATE teachers SET name=?,father_name=?,phone=?,email=?,address=?,active=? WHERE id=?',[t.name,t.father_name||null,t.phone||null,email,t.address||null,t.active===false?false:true,req.params.id]);
     if(teachers[0].user_id){
       if(t.password){
-        await connection.execute('UPDATE users SET full_name=?,email=?,phone=?,password_hash=?,active=? WHERE id=?',[t.name,t.email||null,t.phone||null,await bcrypt.hash(t.password,12),t.active===false?false:true,teachers[0].user_id]);
+        await connection.execute('UPDATE users SET full_name=?,email=?,phone=?,password_hash=?,active=? WHERE id=?',[t.name,email,t.phone||null,await bcrypt.hash(t.password,12),t.active===false?false:true,teachers[0].user_id]);
       }else{
-        await connection.execute('UPDATE users SET full_name=?,email=?,phone=?,active=? WHERE id=?',[t.name,t.email||null,t.phone||null,t.active===false?false:true,teachers[0].user_id]);
+        await connection.execute('UPDATE users SET full_name=?,email=?,phone=?,active=? WHERE id=?',[t.name,email,t.phone||null,t.active===false?false:true,teachers[0].user_id]);
       }
     }
     await connection.execute('DELETE FROM teacher_class_assignments WHERE teacher_id=?',[req.params.id]);
@@ -825,16 +914,22 @@ app.put('/api/teachers/:id', authenticate, authorize('admin'), async (req,res,ne
 app.delete('/api/teachers/:id', authenticate, authorize('admin'), async (req,res,next)=>{
   const connection=await db.getConnection();
   try {
+    const teacherId=Number(req.params.id);
+    if(!Number.isInteger(teacherId)||teacherId<=0){
+      return res.status(400).json({message:'Select a valid teacher'});
+    }
     await connection.beginTransaction();
-    const [teachers]=await connection.execute('SELECT user_id FROM teachers WHERE id=?',[req.params.id]);
+    const [teachers]=await connection.execute('SELECT user_id FROM teachers WHERE id=?',[teacherId]);
     if(!teachers.length){
       await connection.rollback();
       return res.status(404).json({message:'Teacher not found'});
     }
-    await connection.execute('UPDATE teachers SET active=FALSE WHERE id=?',[req.params.id]);
+    await connection.execute('DELETE FROM teacher_subject_assignments WHERE teacher_id=?',[teacherId]);
+    await connection.execute('DELETE FROM teacher_class_assignments WHERE teacher_id=?',[teacherId]);
+    await connection.execute('DELETE FROM teachers WHERE id=?',[teacherId]);
     if(teachers[0].user_id) await connection.execute('UPDATE users SET active=FALSE WHERE id=?',[teachers[0].user_id]);
     await connection.commit();
-    res.json({message:'Teacher account deleted'});
+    res.json({message:'Teacher permanently deleted'});
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 

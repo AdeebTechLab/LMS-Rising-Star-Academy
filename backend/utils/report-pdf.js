@@ -57,7 +57,7 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
   const doc=new PDFDocument({size:'A4',layout:'portrait',margin:36});
   const margin=36;
   const tableWidth=doc.page.width-margin*2;
-  const headers=['Roll','Student','Marks Obtained','Total Marks','Status'];
+  const headers=['Roll','Student','Marks Obtained','Total Marks','Percentage'];
   const columnWidths=[.12,.34,.20,.18,.16].map(ratio=>tableWidth*ratio);
   const totalStudents=students.length;
   const presentStudents=students.filter(student=>Number(student.obtained_marks)>0).length;
@@ -135,12 +135,15 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
     doc.font('Helvetica').fontSize(10).fillColor('#667085').text('No records found.',margin+7,y+10);
   }else{
     students.forEach((student,index)=>{
+      const obtained=Number(student.obtained_marks);
+      const totalMarks=Number(assessment.total_marks)||0;
+      const percentage=Number.isFinite(obtained)&&obtained>0&&totalMarks>0?`${Math.round((obtained/totalMarks)*100)}%`:'—';
       const values=[
         student.roll_number,
         student.name,
         student.obtained_marks??'—',
         assessment.total_marks,
-        Number(student.obtained_marks)>0?'Present':'Absent'
+        percentage
       ].map(value=>String(value??'—'));
       doc.font('Helvetica').fontSize(9);
       const rowHeight=Math.max(27,...values.map((value,column)=>doc.heightOfString(value,{width:columnWidths[column]-14})+10));
@@ -148,8 +151,8 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
       if(index%2===1) doc.rect(margin,y,tableWidth,rowHeight).fill('#f8fafc');
       let x=margin;
       values.forEach((value,column)=>{
-        const statusColor=column===4?(value==='Present'?'#168963':'#b9384e'):'#344054';
-        doc.font('Helvetica').fontSize(9).fillColor(statusColor).text(value,x+7,y+7,{width:columnWidths[column]-14});
+        const cellColor=column===4?(value==='—'?'#b9384e':'#168963'):'#344054';
+        doc.font('Helvetica').fontSize(9).fillColor(cellColor).text(value,x+7,y+7,{width:columnWidths[column]-14});
         x+=columnWidths[column];
       });
       y+=rowHeight;
