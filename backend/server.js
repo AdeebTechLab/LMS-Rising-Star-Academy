@@ -1240,14 +1240,32 @@ app.post('/api/results', authenticate, authorize('admin','teacher'), async (req,
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 
+const STUDENT_REPORT_FIELDS=[
+  {key:'roll',label:'Roll No.',width:1,get:record=>record.roll_number||'—'},
+  {key:'registration',label:'Registration No.',width:1.3,get:record=>record.registration_number||'—'},
+  {key:'name',label:'Name',width:2.2,get:record=>record.name||'—'},
+  {key:'father',label:'Guardian',width:1.9,get:record=>record.father_name||'—'},
+  {key:'gender',label:'Gender',width:1,get:record=>record.gender||'—'},
+  {key:'class',label:'Class',width:1.6,get:record=>record.class_name||'Not assigned'},
+  {key:'subjects',label:'Subjects',width:2.4,get:record=>record.subject_names||'—'},
+  {key:'email',label:'Email',width:2.3,get:record=>record.account_email||'—'},
+  {key:'guardian_phone',label:'Guardian Phone',width:1.6,get:record=>record.guardian_phone||'—'},
+  {key:'student_phone',label:'Student Phone',width:1.6,get:record=>record.student_phone||'—'},
+  {key:'admission',label:'Admission Date',width:1.4,get:record=>record.admission_date||'—'},
+  {key:'address',label:'Address',width:2.6,get:record=>record.address||'—'},
+  {key:'fee',label:'Monthly Fee',width:1.3,get:record=>Number(record.monthly_fee||0).toLocaleString('en-PK')},
+  {key:'status',label:'Status',width:1.3,get:record=>Number(record.subject_count)>0?'Active':'Deactivated'}
+];
+
 app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,next)=>{
   try{
-    const {type,classId,studentId,assessmentId,subjectId,subjectIds}=req.query;
+    const {type,classId,studentId,assessmentId,subjectId,subjectIds,studentIds,fields}=req.query;
     let title='';
     let subtitle='';
     let headers=[];
     let rows=[];
     let filename='';
+    let widths=null;
     const rawSubjectIds=String(subjectIds||'').split(',').filter(Boolean).map(Number);
     const requestedSubjectIds=[...new Set(rawSubjectIds)];
     if((type==='class-attendance'||type==='student-attendance')&&(!requestedSubjectIds.length||requestedSubjectIds.length>100||rawSubjectIds.some(id=>!Number.isInteger(id)||id<=0))) return res.status(400).json({message:'Select valid subjects'});
@@ -1352,10 +1370,43 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
       headers=['Test','Subject','Class','Date','Marks','Total','Percentage'];
       rows=records.map(record=>[record.assessment_name,record.subject_name,record.class_name,record.examination_date?String(record.examination_date).slice(0,10):'—',Number(record.obtained_marks),Number(record.total_marks),`${(100*Number(record.obtained_marks)/Number(record.total_marks)).toFixed(1)}%`]);
       filename=`student-tests-${id}.pdf`;
+    }else if(type==='students'){
+      const requestedIds=[...new Set(String(studentIds||'').split(',').filter(Boolean).map(Number))];
+      if(requestedIds.length>500||requestedIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid students'});
+      const requestedFields=String(fields||'').split(',').map(value=>value.trim()).filter(Boolean);
+      const selectedFields=requestedFields.length
+        ? STUDENT_REPORT_FIELDS.filter(field=>requestedFields.includes(field.key))
+        : STUDENT_REPORT_FIELDS;
+      if(!selectedFields.length) return res.status(400).json({message:'Select at least one field to include in the PDF'});
+      let records=[];
+      if(requestedIds.length){
+        const placeholders=requestedIds.map(()=>'?').join(',');
+        [records]=await db.execute(`SELECT s.name,s.roll_number,s.registration_number,s.father_name,s.gender,s.address,
+            s.guardian_phone,s.student_phone,DATE_FORMAT(s.admission_date,'%Y-%m-%d') admission_date,s.monthly_fee,s.status,
+            c.name class_name,u.email account_email,
+            (SELECT COUNT(*) FROM student_subjects ss WHERE ss.student_id=s.id) subject_count,
+            (SELECT GROUP_CONCAT(sub.name ORDER BY sub.name SEPARATOR ', ')
+              FROM student_subjects ss JOIN subjects sub ON sub.id=ss.subject_id
+              WHERE ss.student_id=s.id) subject_names
+          FROM students s
+          LEFT JOIN classes c ON c.id=s.class_id
+          LEFT JOIN users u ON u.id=s.user_id
+          WHERE s.id IN (${placeholders})
+          ORDER BY s.serial_number`,requestedIds);
+      }
+      const monthlyTotal=records.reduce((sum,record)=>sum+Number(record.monthly_fee||0),0);
+      const filters=[];
+      if(records.length!==requestedIds.length) filters.push('Some selected students are no longer available');
+      title='Student Registration Report';
+      subtitle=`Students in view: ${records.length} | Fields included: ${selectedFields.map(field=>field.label).join(', ')} | Monthly fees total: PKR ${monthlyTotal.toLocaleString('en-PK')} | Generated from the Student Registration page${filters.length?` | ${filters.join(' | ')}`:''}`;
+      headers=selectedFields.map(field=>field.label);
+      rows=records.map(record=>selectedFields.map(field=>field.get(record)));
+      widths=selectedFields.map(field=>field.width);
+      filename=`students-report-${records.length}.pdf`;
     }else{
       return res.status(400).json({message:'Select a supported report type'});
     }
-    sendPdfReport(res,{title,subtitle,headers,rows,filename});
+    sendPdfReport(res,{title,subtitle,headers,rows,filename,widths});
   }catch(error){next(error);}
 });
 

@@ -104,6 +104,14 @@ function emptyStudentForm() {
   return { serial_number: '', roll_number: '', registration_number: '', name: '', father_name: '', guardian_phone: '', student_phone: '', gender: '', class_id: '', subject_ids: [], admission_date: '', address: '', status: 'active', email: '', password: '' };
 }
 
+const STUDENT_PDF_FIELDS=[
+  ['roll','Roll No.'],['registration','Registration No.'],['name','Name'],['father','Guardian'],
+  ['gender','Gender'],['class','Class'],['subjects','Subjects'],['email','Email'],
+  ['guardian_phone','Guardian Phone'],['student_phone','Student Phone'],['admission','Admission Date'],
+  ['address','Address'],['fee','Monthly Fee'],['status','Status']
+];
+const ALL_STUDENT_PDF_FIELDS=STUDENT_PDF_FIELDS.map(([key])=>key);
+
 function App() {
   const [auth, setAuth] = useState(() => {
     const saved = localStorage.getItem('rsa_auth');
@@ -142,7 +150,7 @@ function App() {
 
   const adminItems = [
     ['Dashboard', LayoutDashboard], ['Classes', School], ['Students', Users],
-    ['Attendance', CalendarCheck], ['Subjects', BookOpen], ['Test', ClipboardList], ['Results', FileBarChart],
+    ['Attendance', CalendarCheck], ['Test', ClipboardList], ['Results', FileBarChart],
     ['Teachers', GraduationCap], ['Fees', WalletCards], ['Income & Expenses', CircleDollarSign],
     ['Report', FileBarChart]
   ];
@@ -207,7 +215,6 @@ function App() {
           {visiblePage === 'Classes' && <Classes />}
           {visiblePage === 'Students' && <Students />}
           {visiblePage === 'Attendance' && <Attendance />}
-          {visiblePage === 'Subjects' && <Subjects />}
           {visiblePage === 'Test' && <Assessments />}
           {visiblePage === 'Results' && <TeacherResults adminView />}
           {visiblePage === 'Teachers' && <Teachers />}
@@ -401,11 +408,11 @@ function Login({ onLogin }) {
         {isRegistering && (
           <button className="primary full" disabled={loading}>{loading ? 'Creating account...' : `Create ${roleLabel} Account`}<ChevronRight size={17}/></button>
         )}
-        {view === 'login' && (
-          <button type="button" className="secondary full login-switch" disabled={loading} onClick={() => { setView('choose'); setError(''); setMessage(''); }}>
-            Create Account
-          </button>
-        )}
+        {/* Create Account button hidden for now — uncomment to restore
+        <button type="button" className="secondary full login-switch" disabled={loading} onClick={() => { setView('choose'); setError(''); setMessage(''); }}>
+          Create Account
+        </button>
+        */}
         {view === 'choose' && (
           <button type="button" className="secondary full login-switch" disabled={loading} onClick={goToSignIn}>
             Already have an account? Sign In
@@ -525,43 +532,144 @@ function Table({headers,rows,actions}) {
   return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}{actions&&<th>Actions</th>}</tr></thead><tbody>{rows.length ? rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}{actions&&<td>{actions(row,i)}</td>}</tr>) : <tr><td className="empty" colSpan={headers.length+(actions?1:0)}>No records found</td></tr>}</tbody></table></div>;
 }
 
-function FormModal({title,children,onClose,onSubmit}) {
-  return <div className="modal-backdrop"><form className="modal" onSubmit={onSubmit}><div className="modal-head"><h3>{title}</h3><button type="button" onClick={onClose}><X size={18}/></button></div><div className="form-grid">{children}</div><div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary"><Save size={16}/>Save</button></div></form></div>;
+function FormModal({title,children,onClose,onSubmit,footer,submitLabel}) {
+  return <div className="modal-backdrop"><form className="modal" onSubmit={onSubmit}><div className="modal-head"><h3>{title}</h3><button type="button" onClick={onClose}><X size={18}/></button></div><div className="form-grid">{children}</div><div className="modal-actions">{footer||<><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary"><Save size={16}/>{submitLabel||'Save'}</button></>}</div></form></div>;
+}
+
+function ClassSubjectsEditor({classItem,subjects,onRefresh,onError}){
+  const [name,setName]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [editingId,setEditingId]=useState(null);
+  const [editName,setEditName]=useState('');
+  const classId=Number(classItem.id);
+  const classSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(classId));
+  const assignedIds=classSubjects.map(subject=>Number(subject.id));
+  const toggleSubject=async subject=>{
+    if(busy)return;
+    const current=(subject.classIds||[]).map(Number);
+    if(!current.includes(classId))return;
+    const next=current.filter(id=>id!==classId);
+    if(!next.length){
+      if(!window.confirm(`"${subject.name}" exists only in this class. Remove it and delete the subject permanently? Its tests and marks will also be deleted.`))return;
+      setBusy(true);
+      try{await api.delete(`/subjects/${subject.id}`);await onRefresh();}
+      catch(e){onError(appError(e));}
+      finally{setBusy(false);}
+      return;
+    }
+    setBusy(true);
+    try{await api.put(`/subjects/${subject.id}`,{name:subject.name,classIds:next});await onRefresh();}
+    catch(e){onError(appError(e));}
+    finally{setBusy(false);}
+  };
+  const addSubject=async()=>{
+    const value=name.trim();
+    if(!value||busy)return;
+    if(classSubjects.some(subject=>subject.name.trim().toLowerCase()===value.toLowerCase())){onError(`"${value}" already exists in this class.`);return;}
+    setBusy(true);
+    try{await api.post('/subjects',{name:value,classIds:[classId]});setName('');await onRefresh();}
+    catch(err){onError(appError(err));}
+    finally{setBusy(false);}
+  };
+  const startRename=subject=>{setEditingId(Number(subject.id));setEditName(subject.name);setBusy(false);};
+  const cancelRename=()=>{setEditingId(null);setEditName('');};
+  const saveRename=async()=>{
+    const value=editName.trim();
+    const subject=subjects.find(item=>Number(item.id)===Number(editingId));
+    if(!value||!subject||busy)return;
+    setBusy(true);
+    try{await api.put(`/subjects/${subject.id}`,{name:value,classIds:(subject.classIds||[]).map(Number)});cancelRename();await onRefresh();}
+    catch(err){onError(appError(err));}
+    finally{setBusy(false);}
+  };
+  const deleteSubject=async subject=>{
+    if(busy)return;
+    if(!window.confirm(`Permanently delete subject "${subject.name}"? Its tests, marks, and class assignments will also be deleted forever.`))return;
+    setBusy(true);
+    try{await api.delete(`/subjects/${subject.id}`);cancelRename();await onRefresh();}
+    catch(e){onError(appError(e));}
+    finally{setBusy(false);}
+  };
+  return <div className="class-subject-editor">
+    <div className="class-subject-add">
+      <input value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addSubject();}}} maxLength={100} placeholder="Type a subject name, e.g. Mathematics" aria-label="New subject name"/>
+      <button className="primary" type="button" onClick={addSubject} disabled={busy||!name.trim()}><Plus size={15}/>Add subject</button>
+    </div>
+    <div className="class-subject-checks">
+      {classSubjects.length?classSubjects.map(subject=>{
+        const checked=assignedIds.includes(Number(subject.id));
+        if(Number(editingId)===Number(subject.id)) return <div key={subject.id} className="class-subject-rename">
+          <input value={editName} onChange={e=>setEditName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveRename();}}} maxLength={100} aria-label="Subject name" autoFocus/>
+          <button className="table-action" type="button" onClick={saveRename} disabled={busy||!editName.trim()}>Save</button>
+          <button className="table-action" type="button" onClick={cancelRename} disabled={busy}>Cancel</button>
+        </div>;
+        return <label key={subject.id} className={checked?'selected':''}>
+          <input type="checkbox" checked={checked} disabled={busy} onChange={()=>toggleSubject(subject)} aria-label={`${subject.name} in ${classItem.name}`}/>
+          <span>{subject.name}</span>
+          <span className="class-subject-actions">
+            <button type="button" className="mini-action" title="Rename" aria-label={`Rename ${subject.name}`} onClick={e=>{e.preventDefault();e.stopPropagation();startRename(subject);}}><Pencil size={12}/></button>
+            <button type="button" className="mini-action danger" title="Delete" aria-label={`Delete ${subject.name}`} onClick={e=>{e.preventDefault();e.stopPropagation();deleteSubject(subject);}}><Trash2 size={12}/></button>
+          </span>
+        </label>;
+      }):<p>No subjects in this class yet. Add the first subject above — each class keeps its own subject list.</p>}
+    </div>
+    <p className="class-subject-hint">This list shows only this class's subjects. A subject added here belongs to this class only.</p>
+  </div>;
 }
 
 function Classes(){
   const [rows,setRows]=useState([]);
+  const [subjects,setSubjects]=useState([]);
   const [open,setOpen]=useState(false);
   const [editing,setEditing]=useState(null);
   const [form,setForm]=useState({name:'',section:''});
   const [search,setSearch]=useState('');
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
+  const [createdClass,setCreatedClass]=useState(null);
+  const [manageId,setManageId]=useState(null);
+  const [modalError,setModalError]=useState('');
   const load=useCallback(async()=>{
-    setLoading(true);
     try{const {data}=await api.get('/classes');setRows(data);setError('');}
     catch(e){setRows([]);setError(appError(e));}
-    finally{setLoading(false);}
   },[]);
-  useEffect(()=>{load();},[load]);
-  const openNew=()=>{setEditing(null);setForm({name:'',section:''});setError('');setOpen(true);};
-  const editClass=classItem=>{setEditing(classItem.id);setForm({name:classItem.name||'',section:classItem.section||''});setError('');setOpen(true);};
-  const closeForm=()=>{setOpen(false);setEditing(null);setForm({name:'',section:''});setError('');};
+  const loadSubjects=useCallback(async()=>{
+    try{const {data}=await api.get('/subjects');setSubjects(data);}
+    catch(e){setError(appError(e));}
+  },[]);
+  const refresh=useCallback(async()=>{
+    setLoading(true);
+    try{await Promise.all([load(),loadSubjects()]);}
+    finally{setLoading(false);}
+  },[load,loadSubjects]);
+  useEffect(()=>{refresh();},[refresh]);
+  const closeForm=()=>{setOpen(false);setEditing(null);setCreatedClass(null);setForm({name:'',section:''});setError('');};
+  const openNew=()=>{setEditing(null);setCreatedClass(null);setForm({name:'',section:''});setError('');setOpen(true);};
+  const editClass=classItem=>{setEditing(classItem.id);setCreatedClass(null);setForm({name:classItem.name||'',section:classItem.section||''});setError('');setOpen(true);};
   const submit=async e=>{
     e.preventDefault();
+    if(createdClass)return;
     const payload={name:form.name.trim(),section:form.section.trim()};
+    if(!payload.name)return;
     try{
       if(editing) await api.put(`/classes/${editing}`,payload);
-      else await api.post('/classes',payload);
-      closeForm();
-      await load();
-    }catch(e){setError(appError(e));}
+      else{
+        const {data}=await api.post('/classes',payload);
+        setCreatedClass({id:data.id,name:data.name});
+      }
+      await refresh();
+      if(editing) closeForm();
+    }catch(err){setError(appError(err));}
   };
+  const nextClassInModal=()=>{setCreatedClass(null);setEditing(null);setForm({name:'',section:''});setError('');};
   const deleteClass=async classItem=>{
     if(!window.confirm(`Permanently delete class "${classItem.name}"${classItem.section?` (${classItem.section})`:''}? Student profiles will be kept, but they will be unassigned from this class.`))return;
-    try{await api.delete(`/classes/${classItem.id}`);setError('');await load();}
+    try{await api.delete(`/classes/${classItem.id}`);setError('');await refresh();}
     catch(e){setError(appError(e));}
   };
+  const managedClass=rows.find(classItem=>Number(classItem.id)===Number(manageId))||null;
+  const editingClass=editing?rows.find(classItem=>Number(classItem.id)===Number(editing))||{id:editing,name:form.name}:null;
+  const subjectsFor=classItem=>subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(Number(classItem.id)));
   const filteredRows=rows
     .filter(classItem=>`${classItem.name} ${classItem.section||''}`.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b)=>{
@@ -579,31 +687,56 @@ function Classes(){
   const summaries=[
     {label:'Active classes',value:rows.length,Icon:School,color:'blue'},
     {label:'Active students',value:totalStudents,Icon:Users,color:'green'},
-    {label:'Sections configured',value:rows.filter(classItem=>classItem.section).length,Icon:BookOpen,color:'purple'}
+    {label:'Subjects',value:subjects.length,Icon:BookOpen,color:'purple'}
   ];
-  const tableRows=filteredRows.map(classItem=>[
-    <div className="class-name-cell" key={`name-${classItem.id}`}><strong>{classItem.name}</strong><span>Academic class</span></div>,
-    classItem.section?<span className="class-section" key={`section-${classItem.id}`}>{classItem.section}</span>:<span className="class-muted" key={`section-${classItem.id}`}>Not assigned</span>,
-    <span className="class-count" key={`students-${classItem.id}`}><Users size={15}/><strong>{Number(classItem.student_count||0)}</strong><span>{Number(classItem.student_count||0)===1?'student':'students'}</span></span>,
-    <span className="class-status" key={`status-${classItem.id}`}>{classItem.active?'Active':'Inactive'}</span>,
-    <div className="action-buttons class-actions" key={`actions-${classItem.id}`}>
-      <button className="table-action icon-only" title="Edit" aria-label="Edit class" onClick={()=>editClass(classItem)}><Pencil size={14}/></button>
-      <button className="table-action danger icon-only" title="Delete" aria-label="Delete class" onClick={()=>deleteClass(classItem)}><Trash2 size={14}/></button>
-    </div>
-  ]);
+  const tableRows=filteredRows.map(classItem=>{
+    const classSubjects=subjectsFor(classItem);
+    return [
+      <div className="class-name-cell" key={`name-${classItem.id}`}><strong>{classItem.name}</strong><span>Academic class</span></div>,
+      <span className="class-count" key={`students-${classItem.id}`}><Users size={15}/><strong>{Number(classItem.student_count||0)}</strong><span>{Number(classItem.student_count||0)===1?'student':'students'}</span></span>,
+      <div className="class-subject-tags" key={`subjects-${classItem.id}`}>{classSubjects.length?classSubjects.map(subject=><span key={subject.id}>{subject.name}</span>):<span className="class-muted">No subjects</span>}</div>,
+      <div className="action-buttons class-actions" key={`actions-${classItem.id}`}>
+        <button className="table-action" title="Manage subjects" aria-label={`Subjects for ${classItem.name}`} onClick={()=>{setModalError('');setManageId(classItem.id);}}><BookOpen size={14}/>Subjects</button>
+        <button className="table-action icon-only" title="Edit" aria-label="Edit class" onClick={()=>editClass(classItem)}><Pencil size={14}/></button>
+        <button className="table-action danger icon-only" title="Delete" aria-label="Delete class" onClick={()=>deleteClass(classItem)}><Trash2 size={14}/></button>
+      </div>
+    ];
+  });
   return <>
-    <PageHeader title="Class Management" subtitle="Organize academic classes, sections, and student rosters" action="Add Class" onAction={openNew}/>
+    <PageHeader title="Classes & Subjects" subtitle="Create a class, add its subjects, then move to the next class" action="Add Class" onAction={openNew}/>
     {error&&!open&&<div className="alert error" role="alert">{error}</div>}
     <div className="stat-grid class-summary">{summaries.map(({label,value,Icon,color})=><div className="stat-card" key={label}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
-    {open&&<FormModal title={editing?'Edit Class':'Add Class'} onClose={closeForm} onSubmit={submit}>
+    {open&&<FormModal title={editing?'Edit Class':(createdClass?`Subjects — ${createdClass.name}`:'Add Class')} onClose={closeForm} onSubmit={submit}
+      submitLabel={editing?'Save':'Create class'}
+      footer={createdClass
+        ? <><button type="button" className="secondary" onClick={closeForm}>Done</button><button type="button" className="primary" onClick={nextClassInModal}>Next class<ChevronRight size={16}/></button></>
+        : undefined}>
       {error&&<div className="full-field alert error" role="alert">{error}</div>}
-      <label>Class name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required maxLength={100} placeholder="e.g. Class 10"/></label>
-      <label>Section<input value={form.section} onChange={e=>setForm({...form,section:e.target.value})} maxLength={50} placeholder="e.g. A"/></label>
-      <div className="full-field class-form-hint">Use a clear class name. Section is optional.</div>
+      <div className="full-field wizard-steps"><span className={createdClass||editing?'done':'active'}>1. Class</span><ChevronRight size={14}/><span className={createdClass||editing?'active':''}>2. Subjects</span></div>
+      <label>Class name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required maxLength={100} placeholder="e.g. Class 10" disabled={!!createdClass}/></label>
+      {editing
+        ? <>
+            <div className="full-field class-form-hint">Save the class name with the Save button — subject changes below save instantly.</div>
+            {editingClass&&<div className="full-field"><ClassSubjectsEditor classItem={editingClass} subjects={subjects} onRefresh={refresh} onError={setError}/></div>}
+          </>
+        : createdClass
+          ? <>
+              <div className="full-field wizard-summary"><strong>{createdClass.name}</strong><span>created — now add the subjects taught in this class</span></div>
+              <div className="full-field"><ClassSubjectsEditor classItem={createdClass} subjects={subjects} onRefresh={refresh} onError={setError}/></div>
+            </>
+          : <div className="full-field class-form-hint">Type the class name and press “Create class” — you'll add its subjects in the next step.</div>}
     </FormModal>}
+    {managedClass&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-labelledby="manage-subjects-title">
+      <div className="modal-head"><h3 id="manage-subjects-title">Subjects — {managedClass.name}</h3><button type="button" onClick={()=>{setManageId(null);setModalError('');}} aria-label="Close"><X size={18}/></button></div>
+      <div className="fee-history-content">
+        {modalError&&<div className="alert error" role="alert">{modalError}</div>}
+        <ClassSubjectsEditor classItem={managedClass} subjects={subjects} onRefresh={refresh} onError={setModalError}/>
+      </div>
+      <div className="modal-actions"><button type="button" className="secondary" onClick={()=>{setManageId(null);setModalError('');}}>Close</button></div>
+    </section></div>}
     <section className="panel class-list-panel">
-      <div className="class-list-head"><div><span>Academic structure</span><h3>Classes and sections</h3><p>{rows.length} active {rows.length===1?'class':'classes'} in your school</p></div><label className="class-search"><Search size={16}/><input aria-label="Search classes" type="search" placeholder="Search class or section" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
-      {loading?<div className="class-empty">Loading classes...</div>:!rows.length?<div className="class-empty">No active classes yet. Add a class to start organizing your student roster.</div>:!filteredRows.length?<div className="class-empty">No classes match “{search}”. Try another class name or section.</div>:<Table headers={['Class','Section','Students','Status','Actions']} rows={tableRows}/>}
+      <div className="class-list-head"><div><span>Academic structure</span><h3>Classes and subjects</h3><p>{rows.length} active {rows.length===1?'class':'classes'} in your school</p></div><label className="class-search"><Search size={16}/><input aria-label="Search classes" type="search" placeholder="Search class" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
+      {loading&&!rows.length?<div className="class-empty">Loading classes...</div>:!rows.length?<div className="class-empty">No active classes yet. Create your first class above to start organizing your student roster.</div>:!filteredRows.length?<div className="class-empty">No classes match “{search}”. Try another class name.</div>:<Table headers={['Class','Students','Subjects','Actions']} rows={tableRows}/>}
     </section>
   </>;
 }
@@ -622,6 +755,11 @@ function Students(){
   const [feeStatus,setFeeStatus]=useState(null);
   const [feeStatusLoading,setFeeStatusLoading]=useState(false);
   const [feeStatusError,setFeeStatusError]=useState('');
+  const [downloadingPdf,setDownloadingPdf]=useState(false);
+  const [pdfSelectOpen,setPdfSelectOpen]=useState(false);
+  const [pdfStep,setPdfStep]=useState(1);
+  const [selectedPdfIds,setSelectedPdfIds]=useState([]);
+  const [selectedPdfFields,setSelectedPdfFields]=useState(ALL_STUDENT_PDF_FIELDS);
   const [form,setForm]=useState(emptyStudentForm);
   const load=(searchTerm=search)=>{
     setLoading(true);
@@ -695,6 +833,47 @@ function Students(){
   };
   const hasStudentAssignment=student=>(student.subject_ids||[]).length>0;
   const visibleRows=rows.filter(student=>statusFilter===''||(statusFilter==='active'&&hasStudentAssignment(student))||(statusFilter==='inactive'&&!hasStudentAssignment(student)));
+  const openPdfSelection=()=>{
+    if(downloadingPdf)return;
+    if(!visibleRows.length){setError('There are no students in the current view to download');return;}
+    setError('');
+    setSelectedPdfIds(visibleRows.map(student=>Number(student.id)));
+    setPdfStep(1);
+    setPdfSelectOpen(true);
+  };
+  const closePdfSelection=()=>{if(downloadingPdf)return;setPdfSelectOpen(false);setSelectedPdfIds([]);};
+  const togglePdfStudent=id=>setSelectedPdfIds(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id]);
+  const allPdfSelected=visibleRows.length>0&&visibleRows.every(student=>selectedPdfIds.includes(Number(student.id)));
+  const toggleAllPdf=()=>setSelectedPdfIds(allPdfSelected?[]:visibleRows.map(student=>Number(student.id)));
+  const togglePdfField=key=>setSelectedPdfFields(current=>current.includes(key)?current.filter(item=>item!==key):[...current,key]);
+  const allPdfFieldsSelected=ALL_STUDENT_PDF_FIELDS.every(key=>selectedPdfFields.includes(key));
+  const toggleAllPdfFields=()=>setSelectedPdfFields(allPdfFieldsSelected?[]:ALL_STUDENT_PDF_FIELDS);
+  const downloadStudentsPdf=async()=>{
+    if(downloadingPdf)return;
+    if(!selectedPdfIds.length){setError('Select at least one student to download');return;}
+    if(!selectedPdfFields.length){setError('Select at least one field to include in the PDF');return;}
+    setDownloadingPdf(true);setError('');
+    try{
+      const response=await api.get('/reports/pdf',{params:{type:'students',studentIds:selectedPdfIds.join(','),fields:selectedPdfFields.join(',')},responseType:'blob'});
+      const url=window.URL.createObjectURL(response.data);
+      const anchor=document.createElement('a');
+      const disposition=response.headers['content-disposition'];
+      anchor.href=url;
+      anchor.download=disposition?.match(/filename="?([^";]+)"?/i)?.[1]||'students-report.pdf';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(()=>window.URL.revokeObjectURL(url),1000);
+      closePdfSelection();
+    }catch(e){
+      const responseData=e.response?.data;
+      if(responseData instanceof Blob){
+        const text=await responseData.text();
+        try{setError(JSON.parse(text).message||appError(e));}
+        catch{setError(text||appError(e));}
+      }else setError(appError(e));
+    }finally{setDownloadingPdf(false);}
+  };
   const totalMonthlyFees=visibleRows.reduce((total,student)=>total+Number(student.monthly_fee||0),0);
   const visibleStatus=statusFilter||'all';
   const assignedSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(Number(form.class_id)));
@@ -725,7 +904,7 @@ function Students(){
   });
   return <>
     <PageHeader title="Student Registration" subtitle="Manage student profiles, contacts, fees, and enrollment status" action="Register Student" onAction={openModal}/>
-    {error&&!open&&<div className="alert error" role="alert">{error}</div>}
+    {error&&!open&&!pdfSelectOpen&&<div className="alert error" role="alert">{error}</div>}
     <div className="student-overview">
       <div><span>Students in view</span><strong>{visibleRows.length}</strong><small>{visibleStatus==='all'?'All statuses':statusFilter==='active'?'Assigned (Active) students':'Not assigned (Deactivated) students'}</small></div>
       <div><span>Monthly fees in view</span><strong>PKR {totalMonthlyFees.toLocaleString()}</strong><small>Total from the records currently shown</small></div>
@@ -734,9 +913,65 @@ function Students(){
       <label className="student-search"><Search size={17}/><input type="search" aria-label="Search students" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Name, roll, guardian, phone, or class"/></label>
       <label className="student-status-filter"><span>Status</span><select aria-label="Filter students by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="">All statuses</option><option value="active">Assigned (Active)</option><option value="inactive">Not assigned (Deactivated)</option></select></label>
       <button className="primary student-search-button" type="submit" disabled={loading}><Search size={15}/>{loading?'Searching...':'Search'}</button>
+      <button className="secondary student-pdf-button" type="button" disabled={loading||downloadingPdf||!visibleRows.length} onClick={openPdfSelection} title="Choose which students to download as a PDF"><Download size={15}/>Download PDF</button>
       {(search||statusFilter!=='')&&<button className="secondary" type="button" disabled={loading} onClick={()=>{setSearch('');setStatusFilter('');load('');}}>Reset</button>}
     </form>
     {feeStatusStudent&&<FeeStatusModal student={feeStatusStudent} data={feeStatus} loading={feeStatusLoading} error={feeStatusError} onClose={()=>{setFeeStatusStudent(null);setFeeStatus(null);setFeeStatusError('');}}/>}
+    {pdfSelectOpen&&<div className="modal-backdrop"><section className="modal pdf-select-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-select-title">
+      <div className="modal-head"><h3 id="pdf-select-title">Download Students PDF</h3><button type="button" onClick={closePdfSelection} aria-label="Close"><X size={18}/></button></div>
+      <div className="pdf-steps">
+        <span className={pdfStep===1?'active':'done'}>1. Students</span>
+        <ChevronRight size={14}/>
+        <span className={pdfStep===2?'active':''}>2. Fields (columns)</span>
+      </div>
+      <div className="pdf-select-content">
+        {error&&<div className="alert error" role="alert">{error}</div>}
+        {pdfStep===1?
+          <div className="pdf-select-section">
+            <div className="pdf-select-toolbar">
+              <label className="pdf-select-all"><input type="checkbox" checked={allPdfSelected} onChange={toggleAllPdf}/><span>Select students</span></label>
+              <strong>{selectedPdfIds.length} of {visibleRows.length} selected</strong>
+            </div>
+            <div className="pdf-select-list">
+              {visibleRows.map(student=>{
+                const id=Number(student.id);
+                const checked=selectedPdfIds.includes(id);
+                return <label key={student.id} className={checked?'selected':''}>
+                  <input type="checkbox" checked={checked} onChange={()=>togglePdfStudent(id)} aria-label={`Include ${student.name} in the PDF`}/>
+                  <span className="pdf-select-avatar">{student.name?.charAt(0)?.toUpperCase()||'S'}</span>
+                  <span className="pdf-select-info"><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · {student.class_name||'Not assigned'} · {hasStudentAssignment(student)?'Active':'Deactivated'}</small></span>
+                </label>;
+              })}
+            </div>
+          </div>
+        :
+          <div className="pdf-select-section">
+            <div className="pdf-step-summary"><strong>{selectedPdfIds.length} student{selectedPdfIds.length===1?'':'s'} selected</strong><span>Choose the fields (columns) to include in the PDF</span></div>
+            <div className="pdf-select-toolbar">
+              <label className="pdf-select-all"><input type="checkbox" checked={allPdfFieldsSelected} onChange={toggleAllPdfFields}/><span>Select all fields</span></label>
+              <strong>{selectedPdfFields.length} of {ALL_STUDENT_PDF_FIELDS.length} selected</strong>
+            </div>
+            <div className="pdf-field-grid">
+              {STUDENT_PDF_FIELDS.map(([key,label])=>{
+                const checked=selectedPdfFields.includes(key);
+                return <label key={key} className={checked?'selected':''}>
+                  <input type="checkbox" checked={checked} onChange={()=>togglePdfField(key)} aria-label={`Include ${label} column`}/>
+                  <span>{label}</span>
+                </label>;
+              })}
+            </div>
+          </div>}
+      </div>
+      <div className="modal-actions">
+        {pdfStep===1?<>
+          <button type="button" className="secondary" onClick={closePdfSelection} disabled={downloadingPdf}>Cancel</button>
+          <button type="button" className="primary" onClick={()=>{setError('');setPdfStep(2);}} disabled={!selectedPdfIds.length}>Next<ChevronRight size={16}/></button>
+        </>:<>
+          <button type="button" className="secondary" onClick={()=>{setError('');setPdfStep(1);}} disabled={downloadingPdf}>Back</button>
+          <button type="button" className="primary" onClick={downloadStudentsPdf} disabled={downloadingPdf||!selectedPdfFields.length}><Download size={15}/>{downloadingPdf?'Preparing...':`Download PDF (${selectedPdfIds.length} student${selectedPdfIds.length===1?'':'s'} · ${selectedPdfFields.length} field${selectedPdfFields.length===1?'':'s'})`}</button>
+        </>}
+      </div>
+    </section></div>}
     {accountStudent&&<div className="modal-backdrop"><form className="modal" onSubmit={saveAccount}>
       <div className="modal-head"><h3>Portal Login — {accountStudent.name}</h3><button type="button" onClick={closeAccountModal}><X size={18}/></button></div>
       <div className="form-grid">
@@ -882,95 +1117,6 @@ function Attendance(){
       </div>
       <div className="attendance-legend"><span>Choose a status to save attendance</span><div><span><b>P</b> Present</span><span><b>A</b> Absent</span><span><b>L</b> Leave</span></div></div>
       {loading?<div className="attendance-empty">Loading class attendance...</div>:!classId?<div className="attendance-empty">Select a class and date to view the student roster.</div>:!rows.length?<div className="attendance-empty">No active students found in this class.</div>:!filteredRows.length?<div className="attendance-empty">No students match this search.</div>:<Table headers={['Roll','Student','Guardian Name','Status','WhatsApp Report']} rows={attendanceRows}/>}
-    </section>
-  </>;
-}
-
-function Subjects(){
-  const [rows,setRows]=useState([]);
-  const [classes,setClasses]=useState([]);
-  const [open,setOpen]=useState(false);
-  const [editing,setEditing]=useState(null);
-  const [form,setForm]=useState({name:'',classIds:[]});
-  const [error,setError]=useState('');
-  const [loading,setLoading]=useState(true);
-  const [search,setSearch]=useState('');
-  const [subjectFilter,setSubjectFilter]=useState('');
-  const [classFilter,setClassFilter]=useState('');
-  const load=useCallback(async()=>{
-    setLoading(true);
-    try{const {data}=await api.get('/subjects');setRows(data);setError('');}
-    catch(e){setRows([]);setError(appError(e));}
-    finally{setLoading(false);}
-  },[]);
-  useEffect(()=>{
-    load();
-    api.get('/classes').then(r=>setClasses(r.data)).catch(e=>setError(appError(e)));
-  },[load]);
-  const closeForm=()=>{setOpen(false);setEditing(null);setForm({name:'',classIds:[]});setError('');};
-  const submit=async e=>{
-    e.preventDefault();
-    if(!form.classIds.length){setError('Select at least one class');return;}
-    const payload={name:form.name.trim(),classIds:form.classIds.map(Number)};
-    try{
-      if(editing) await api.put(`/subjects/${editing}`,payload);
-      else await api.post('/subjects',payload);
-      closeForm();setSearch('');setSubjectFilter('');setClassFilter('');
-      await load();
-    }catch(e){setError(appError(e));}
-  };
-  const toggleClass=id=>setForm(f=>({...f,classIds:f.classIds.includes(id)?f.classIds.filter(classId=>classId!==id):[...f.classIds,id]}));
-  const edit=row=>{setError('');setEditing(row.id);setForm({name:row.name,classIds:(row.classIds||[]).map(Number)});setOpen(true);};
-  const deleteSubject=async row=>{
-    if(!window.confirm(`Permanently delete subject "${row.name}"? Its tests, marks, and classes will also be deleted forever.`)) return;
-    try{await api.delete(`/subjects/${row.id}`);await load();}
-    catch(e){setError(appError(e));}
-  };
-  const filteredRows=rows.filter(row=>
-    (!subjectFilter||String(row.id)===subjectFilter)&&
-    (!classFilter||(row.classIds||[]).map(Number).includes(Number(classFilter)))&&
-    `${row.name} ${row.classNames||''}`.toLowerCase().includes(search.trim().toLowerCase())
-  );
-  const openNew=()=>{setError('');setEditing(null);setForm({name:'',classIds:[]});setOpen(true);};
-  const assignments=rows.reduce((total,row)=>total+(row.classIds||[]).length,0);
-  const classesCovered=new Set(rows.flatMap(row=>(row.classIds||[]).map(Number))).size;
-  const summaries=[
-    {label:'Active subjects',value:rows.length,Icon:BookOpen,color:'blue'},
-    {label:'Classes assigned',value:assignments,Icon:ClipboardList,color:'green'},
-    {label:'Classes covered',value:classesCovered,Icon:School,color:'purple'}
-  ];
-  const subjectRows=filteredRows.map(row=>{
-    const assignedClasses=classes.filter(classItem=>(row.classIds||[]).map(Number).includes(Number(classItem.id)));
-    const hasClasses=assignedClasses.length>0;
-    return [
-      <div className="subject-name-cell" key={`name-${row.id}`}><span><BookOpen size={16}/></span><div><strong>{row.name}</strong><small>{row.code||'Academic subject'}</small></div></div>,
-      <span className="subject-assignment-count" key={`count-${row.id}`}>{(row.classIds||[]).length} {(row.classIds||[]).length===1?'class':'classes'}</span>,
-      <div className="subject-class-tags" key={`classes-${row.id}`}>{assignedClasses.length?assignedClasses.map(classItem=><span key={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</span>):<span className="subject-unassigned">No classes assigned</span>}</div>,
-      <span className={`teacher-status ${hasClasses?'active':'deactivated'}`} key={`status-${row.id}`}>{hasClasses?'Active':'Deactivated'}</span>,
-      <div className="action-buttons subject-actions" key={`actions-${row.id}`}>
-        <button className="table-action icon-only" title="Edit" aria-label={`Edit ${row.name}`} onClick={()=>edit(row)}><Pencil size={14}/></button>
-        <button className="table-action danger icon-only" title="Delete" aria-label={`Delete ${row.name}`} onClick={()=>deleteSubject(row)}><Trash2 size={14}/></button>
-      </div>
-    ];
-  });
-  return <>
-    <PageHeader title="Subject Management" subtitle="Organize subjects and the classes they are taught in" action="Add Subject" onAction={openNew}/>
-    {error&&!open&&<div className="alert error" role="alert">{error}</div>}
-    <div className="stat-grid subject-summary">{summaries.map(({label,value,Icon,color})=><div className="stat-card" key={label}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
-    <form className="subject-toolbar" onSubmit={e=>e.preventDefault()}>
-      <label className="subject-search"><Search size={16}/><input aria-label="Search subjects" type="search" placeholder="Search subject or class" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-      <label><span>Subject</span><select aria-label="Filter by subject" value={subjectFilter} onChange={e=>setSubjectFilter(e.target.value)}><option value="">All subjects</option>{rows.map(row=><option key={row.id} value={row.id}>{row.name} — {row.classNames||'No classes'}</option>)}</select></label>
-      <label><span>Class</span><select aria-label="Filter by class" value={classFilter} onChange={e=>setClassFilter(e.target.value)}><option value="">All classes</option>{classes.map(classItem=><option key={classItem.id} value={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</option>)}</select></label>
-      {(search||subjectFilter||classFilter)&&<button className="secondary" type="button" onClick={()=>{setSearch('');setSubjectFilter('');setClassFilter('');}}>Reset</button>}
-    </form>
-    {open&&<FormModal title={editing?'Edit Subject':'Add Subject'} onClose={closeForm} onSubmit={submit}>
-      {error&&<div className="full-field alert error" role="alert">{error}</div>}
-      <label className="full-field">Subject name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required maxLength={100} placeholder="e.g. Mathematics"/></label>
-      <div className="full-field"><div className="subject-class-label">Assign to classes</div><p className="subject-form-hint">Select every class that teaches this subject.</p><div className="check-grid">{classes.map(classItem=><label key={classItem.id}><input type="checkbox" checked={form.classIds.includes(Number(classItem.id))} onChange={()=>toggleClass(Number(classItem.id))}/>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</label>)}</div></div>
-    </FormModal>}
-    <section className="panel subject-directory">
-      <div className="subject-directory-head"><div><span>Academic structure</span><h3>Subjects and classes</h3></div><span>{filteredRows.length} of {rows.length} subjects</span></div>
-      {loading?<div className="subject-empty">Loading subjects...</div>:!rows.length?<div className="subject-empty">No active subjects yet. Add a subject and assign it to one or more classes.</div>:!filteredRows.length?<div className="subject-empty">No subjects match the selected search and filters.</div>:<Table headers={['Subject','Class','Classes','Status','Actions']} rows={subjectRows}/>}
     </section>
   </>;
 }

@@ -9,11 +9,13 @@ function validReportDateRange(from,to) {
   return isDate(from)&&isDate(to)&&from<=to;
 }
 
-function sendPdfReport(res,{title,subtitle,headers,rows,filename}) {
+function sendPdfReport(res,{title,subtitle,headers,rows,filename,widths}) {
   const doc=new PDFDocument({size:'A4',layout:'landscape',margin:36});
   const margin=36;
   const tableWidth=doc.page.width-margin*2;
-  const columnWidth=tableWidth/headers.length;
+  const ratios=Array.isArray(widths)&&widths.length===headers.length?widths:headers.map(()=>1);
+  const ratioTotal=ratios.reduce((sum,value)=>sum+Number(value||1),0)||headers.length;
+  const columnWidths=ratios.map(value=>tableWidth*Number(value||1)/ratioTotal);
   let y=0;
   res.setHeader('Content-Type','application/pdf');
   res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
@@ -30,7 +32,8 @@ function sendPdfReport(res,{title,subtitle,headers,rows,filename}) {
     y=generatedY+14;
     doc.rect(margin,y,tableWidth,24).fill('#edf2ff');
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#172a52');
-    headers.forEach((header,index)=>doc.text(header,margin+index*columnWidth+6,y+7,{width:columnWidth-12}));
+    let headerX=margin;
+    headers.forEach((header,index)=>{doc.text(header,headerX+6,y+7,{width:columnWidths[index]-12});headerX+=columnWidths[index];});
     y+=24;
   };
   doc.on('pageAdded',drawPageHeader);
@@ -41,11 +44,12 @@ function sendPdfReport(res,{title,subtitle,headers,rows,filename}) {
     rows.forEach((row,rowIndex)=>{
       const values=row.map(value=>String(value??'—'));
       doc.font('Helvetica').fontSize(8);
-      const rowHeight=Math.max(24,...values.map((value,index)=>doc.heightOfString(value,{width:columnWidth-12})+8));
+      const rowHeight=Math.max(24,...values.map((value,index)=>doc.heightOfString(value,{width:columnWidths[index]-12})+8));
       if(y+rowHeight>doc.page.height-margin) doc.addPage();
       if(rowIndex%2===1) doc.rect(margin,y,tableWidth,rowHeight).fill('#f8fafc');
       doc.font('Helvetica').fontSize(8).fillColor('#344054');
-      values.forEach((value,index)=>doc.text(value,margin+index*columnWidth+6,y+5,{width:columnWidth-12}));
+      let cellX=margin;
+      values.forEach((value,index)=>{doc.text(value,cellX+6,y+5,{width:columnWidths[index]-12});cellX+=columnWidths[index];});
       y+=rowHeight;
       doc.moveTo(margin,y).lineTo(margin+tableWidth,y).lineWidth(.4).strokeColor('#e4e7ec').stroke();
     });
