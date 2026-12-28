@@ -115,14 +115,34 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+app.get('/api/auth/classes', async (req, res, next) => {
+  try {
+    const [rows] = await db.execute('SELECT id,name,section FROM classes WHERE active=TRUE ORDER BY name');
+    res.json(rows);
+  } catch (error) { next(error); }
+});
+
 app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
-  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const clean = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+  const digits = value => clean(value, 30).replace(/\D/g, '');
+  const name = clean(req.body.name, 150);
   const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body.password === 'string' ? req.body.password : '';
+  const role = req.body.role === 'student' ? 'student' : 'teacher';
+  const fatherName = clean(req.body.father_name, 150);
+  const address = clean(req.body.address, 1000);
+  const phone = digits(req.body.phone);
+  const guardianPhone = digits(req.body.guardian_phone);
+  const studentPhone = digits(req.body.student_phone);
+  const genderValue = clean(req.body.gender, 20);
+  const gender = ['Male', 'Female'].includes(genderValue) ? genderValue : '';
+  const admissionDate = /^\d{4}-\d{2}-\d{2}$/.test(clean(req.body.admission_date, 10)) ? clean(req.body.admission_date, 10) : '';
+  const classId = req.body.class_id === '' || req.body.class_id === null || req.body.class_id === undefined ? null : Number(req.body.class_id);
 
-  if (!name || name.length > 150) return res.status(400).json({ message: 'Name is required and must be 150 characters or fewer' });
+  if (!name) return res.status(400).json({ message: 'Name is required and must be 150 characters or fewer' });
   if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address' });
   if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) return res.status(400).json({ message: 'Password must be at least 8 characters and no more than 72 bytes' });
+  if (classId !== null && (!Number.isInteger(classId) || classId <= 0)) return res.status(400).json({ message: 'Select a valid class' });
 
   const passwordHash = await bcrypt.hash(password, 12);
   const connection = await db.getConnection();
@@ -130,16 +150,35 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
     const [existing] = await connection.execute('SELECT id FROM users WHERE LOWER(email)=? LIMIT 1', [email]);
     if (existing.length) return res.status(409).json({ message: 'An account with that email already exists' });
 
-    const [roles] = await connection.execute("SELECT id FROM roles WHERE name='teacher' LIMIT 1");
-    if (!roles.length) throw new Error('Teacher role is not configured');
+    if (classId !== null) {
+      const [classes] = await connection.execute('SELECT id FROM classes WHERE id=? AND active=TRUE LIMIT 1', [classId]);
+      if (!classes.length) return res.status(400).json({ message: 'Selected class does not exist' });
+    }
+
+    const [roles] = await connection.execute('SELECT id FROM roles WHERE name=? LIMIT 1', [role]);
+    if (!roles.length) throw new Error(`${role} role is not configured`);
 
     await connection.beginTransaction();
     const username = await uniqueAccountUsername(connection, email);
     const [user] = await connection.execute(
-      'INSERT INTO users(role_id,username,password_hash,full_name,email) VALUES (?,?,?,?,?)',
-      [roles[0].id, username, passwordHash, name, email]
+      'INSERT INTO users(role_id,username,password_hash,full_name,email,phone) VALUES (?,?,?,?,?,?)',
+      [roles[0].id, username, passwordHash, name, email, phone || null]
     );
-    await connection.execute('INSERT INTO teachers(user_id,name,email) VALUES (?,?,?)', [user.insertId, name, email]);
+    if (role === 'teacher') {
+      await connection.execute(
+        'INSERT INTO teachers(user_id,name,father_name,phone,email,address) VALUES (?,?,?,?,?,?)',
+        [user.insertId, name, fatherName || null, phone || null, email, address || null]
+      );
+    } else {
+      const [sequence] = await connection.execute('SELECT COALESCE(MAX(CAST(serial_number AS UNSIGNED)),0)+1 AS next FROM students');
+      const nextIdentifier = String(sequence[0].next).padStart(3, '0');
+      const [student] = await connection.execute(
+        `INSERT INTO students(user_id,serial_number,roll_number,registration_number,name,father_name,guardian_phone,student_phone,gender,class_id,admission_date,address,status)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'active')`,
+        [user.insertId, nextIdentifier, nextIdentifier, nextIdentifier, name, fatherName || null, guardianPhone || null, studentPhone || null, gender || null, classId, admissionDate || null, address || null]
+      );
+      if (classId !== null) await connection.execute('INSERT INTO student_class_history(student_id,class_id) VALUES (?,?)', [student.insertId, classId]);
+    }
     await connection.commit();
     res.status(201).json({ message: 'Account created. You can now sign in.' });
   } catch (error) {

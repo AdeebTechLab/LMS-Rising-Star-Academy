@@ -225,33 +225,71 @@ function App() {
   );
 }
 
+function emptyRegistration(admissionDate = '') {
+  return { name: '', father_name: '', email: '', password: '', confirmPassword: '', gender: '', class_id: '', guardian_phone: '', student_phone: '', admission_date: admissionDate, address: '', phone: '' };
+}
+
 function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [registration, setRegistration] = useState({ name: '', email: '', password: '', confirmPassword: '' });
-  const [isCreatingAccount, setIsCreatingAccount] = useState(false);
+  const [view, setView] = useState('login');
+  const [registerRole, setRegisterRole] = useState('student');
+  const [registration, setRegistration] = useState(() => emptyRegistration());
+  const [classes, setClasses] = useState([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const resetRegistration = () => setRegistration(emptyRegistration());
+  const goToSignIn = () => { setView('login'); setError(''); setMessage(''); resetRegistration(); };
+  const chooseRole = role => {
+    setRegisterRole(role);
+    setError('');
+    setMessage('');
+    setRegistration(emptyRegistration(role === 'student' ? localDateInputValue() : ''));
+    setView('register');
+  };
+  useEffect(() => {
+    if (view !== 'register' || registerRole !== 'student') { setClasses([]); return; }
+    let active = true;
+    api.get('/auth/classes')
+      .then(r => { if (active) setClasses(r.data); })
+      .catch(() => { if (active) setClasses([]); });
+    return () => { active = false; };
+  }, [view, registerRole]);
   const submit = async (event) => {
     event.preventDefault();
     setLoading(true); setError('');
     setMessage('');
     try {
-      if (isCreatingAccount) {
+      if (view === 'register') {
         if (registration.password !== registration.confirmPassword) {
           setError('Passwords do not match');
           return;
         }
-        await api.post('/auth/register', {
+        const payload = {
+          role: registerRole,
           name: registration.name,
           email: registration.email,
-          password: registration.password
-        });
+          password: registration.password,
+          father_name: registration.father_name,
+          address: registration.address
+        };
+        if (registerRole === 'student') {
+          Object.assign(payload, {
+            gender: registration.gender,
+            class_id: registration.class_id,
+            guardian_phone: registration.guardian_phone,
+            student_phone: registration.student_phone,
+            admission_date: registration.admission_date
+          });
+        } else {
+          payload.phone = registration.phone;
+        }
+        await api.post('/auth/register', payload);
         setEmail(registration.email.trim().toLowerCase());
         setPassword('');
-        setRegistration({ name: '', email: '', password: '', confirmPassword: '' });
-        setIsCreatingAccount(false);
+        resetRegistration();
+        setView('login');
         setMessage('Account created. Sign in with your email.');
         return;
       }
@@ -262,34 +300,81 @@ function Login({ onLogin }) {
     } catch (e) { setError(appError(e)); }
     finally { setLoading(false); }
   };
+  const isRegistering = view === 'register';
+  const roleLabel = registerRole === 'student' ? 'Student' : 'Teacher';
   return (
     <div className="login-page">
       <div className="login-brand"><img src="/logo.png" alt="LMS Rising Star Academy logo"/><div><b>LMS Rising Star Academy</b><span>Learn • Lead • Serve</span></div></div>
       <form className="login-card" onSubmit={submit}>
         <div className="login-heading">
-          <span>{isCreatingAccount ? 'Join LMS Rising Star Academy' : 'Welcome back'}</span>
-          <h1>{isCreatingAccount ? 'Create Teacher Account' : 'Sign in to LMS Rising Star Academy'}</h1>
-          <p>{isCreatingAccount ? 'Create an account to access the LMS as a teacher' : 'Enter your credentials to continue'}</p>
+          <span>{view === 'login' ? 'Welcome back' : view === 'choose' ? 'Join LMS Rising Star Academy' : `Create ${roleLabel} Account`}</span>
+          <h1>{view === 'login' ? 'Sign in to LMS Rising Star Academy' : view === 'choose' ? 'Create Account' : `Create ${roleLabel} Account`}</h1>
+          <p>{view === 'login' ? 'Enter your credentials to continue' : view === 'choose' ? 'Choose how you want to join the LMS' : `Create an account to access the LMS as a ${registerRole}`}</p>
         </div>
         {error && <div className="alert error">{error}</div>}
         {message && <div className="alert success">{message}</div>}
-        {isCreatingAccount ? (
+        {view === 'choose' && (
+          <div className="role-choice">
+            <button type="button" className="role-option" disabled={loading} onClick={() => chooseRole('student')}>
+              <GraduationCap size={26}/>
+              <strong>Student</strong>
+              <span>I am a student</span>
+            </button>
+            <button type="button" className="role-option" disabled={loading} onClick={() => chooseRole('teacher')}>
+              <Users size={26}/>
+              <strong>Teacher</strong>
+              <span>I am a teacher</span>
+            </button>
+          </div>
+        )}
+        {isRegistering ? (
           <>
             <label>Full Name<input value={registration.name} onChange={e => setRegistration({ ...registration, name: e.target.value })} placeholder="Enter your full name" autoComplete="name" required maxLength={150} autoFocus /></label>
+            <label>Father/Guardian Name<input value={registration.father_name} onChange={e => setRegistration({ ...registration, father_name: e.target.value })} placeholder="Enter father or guardian name" autoComplete="off" maxLength={150} /></label>
+            {registerRole === 'student' ? (
+              <>
+                <label>Gender<select value={registration.gender} onChange={e => setRegistration({ ...registration, gender: e.target.value })} required><option value="">Select gender</option><option>Male</option><option>Female</option></select></label>
+                <label>Class<select value={registration.class_id} onChange={e => setRegistration({ ...registration, class_id: e.target.value })} required={classes.length > 0} disabled={!classes.length}><option value="">{classes.length ? 'Select class' : 'No classes available yet'}</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.section ? ` — ${c.section}` : ''}</option>)}</select></label>
+                <label>Guardian Phone<input inputMode="numeric" value={registration.guardian_phone} onChange={e => setRegistration({ ...registration, guardian_phone: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 03001234567" maxLength={30} /></label>
+                <label>Student Phone<input inputMode="numeric" value={registration.student_phone} onChange={e => setRegistration({ ...registration, student_phone: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 03001234567" maxLength={30} /></label>
+                <label>Admission Date<input type="date" value={registration.admission_date} onChange={e => setRegistration({ ...registration, admission_date: e.target.value })} /></label>
+              </>
+            ) : (
+              <label>Phone<input inputMode="numeric" value={registration.phone} onChange={e => setRegistration({ ...registration, phone: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 03001234567" maxLength={30} /></label>
+            )}
+            <label>Address<input value={registration.address} onChange={e => setRegistration({ ...registration, address: e.target.value })} placeholder="Enter your address" maxLength={500} /></label>
             <label>Email<input type="email" value={registration.email} onChange={e => setRegistration({ ...registration, email: e.target.value })} placeholder="Enter your email" autoComplete="email" required maxLength={150} /></label>
             <PasswordInput label="Password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} />
             <PasswordInput label="Confirm Password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" minLength={8} />
+            <div className="register-hint">{registerRole === 'student' ? 'Subjects will be assigned by the admin after your registration.' : 'Class and subject assignments will be added by the admin after your registration.'}</div>
           </>
-        ) : (
+        ) : view === 'login' && (
           <>
             <label>Email<input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Enter your email" autoComplete="email" autoFocus required /></label>
             <PasswordInput label="Password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" autoComplete="current-password" />
           </>
         )}
-        <button className="primary full" disabled={loading}>{loading ? (isCreatingAccount ? 'Creating account...' : 'Signing in...') : (isCreatingAccount ? 'Create Account' : 'Sign In')}<ChevronRight size={17}/></button>
-        <button type="button" className="secondary full login-switch" disabled={loading} onClick={() => { setIsCreatingAccount(!isCreatingAccount); setError(''); setMessage(''); }}>
-          {isCreatingAccount ? 'Already have an account? Sign In' : 'Create Account'}
-        </button>
+        {view === 'login' && (
+          <button className="primary full" disabled={loading}>{loading ? 'Signing in...' : 'Sign In'}<ChevronRight size={17}/></button>
+        )}
+        {isRegistering && (
+          <button className="primary full" disabled={loading}>{loading ? 'Creating account...' : `Create ${roleLabel} Account`}<ChevronRight size={17}/></button>
+        )}
+        {view === 'login' && (
+          <button type="button" className="secondary full login-switch" disabled={loading} onClick={() => { setView('choose'); setError(''); setMessage(''); }}>
+            Create Account
+          </button>
+        )}
+        {view === 'choose' && (
+          <button type="button" className="secondary full login-switch" disabled={loading} onClick={goToSignIn}>
+            Already have an account? Sign In
+          </button>
+        )}
+        {isRegistering && (
+          <button type="button" className="secondary full login-switch" disabled={loading} onClick={goToSignIn}>
+            Already have an account? Sign In
+          </button>
+        )}
       </form>
     </div>
   );
@@ -567,7 +652,7 @@ function Students(){
     catch(e){setFeeStatusError(appError(e));}
     finally{setFeeStatusLoading(false);}
   };
-  const hasStudentAssignment=student=>Boolean(student.class_id||student.class_name)||(student.subject_ids||[]).length>0;
+  const hasStudentAssignment=student=>(student.subject_ids||[]).length>0;
   const visibleRows=rows.filter(student=>statusFilter===''||(statusFilter==='active'&&hasStudentAssignment(student))||(statusFilter==='inactive'&&!hasStudentAssignment(student)));
   const totalMonthlyFees=visibleRows.reduce((total,student)=>total+Number(student.monthly_fee||0),0);
   const visibleStatus=statusFilter||'all';
@@ -1954,7 +2039,7 @@ function StudentProfile({user,onUserUpdated}){
     return Number.isNaN(date.getTime())?'—':date.toLocaleDateString(undefined,{day:'2-digit',month:'short',year:'numeric'});
   };
   const joinedOn=profile?.class_joined_on||(profile?.admission_date?String(profile.admission_date).slice(0,10):null);
-  const hasAssignment=Boolean(profile?.class_id||profile?.class_name)||subjects.length>0;
+  const hasAssignment=subjects.length>0;
   const statusLabel=hasAssignment?'Active':'Deactivated';
   const orDash=value=>value||'—';
   const infoGroups=[

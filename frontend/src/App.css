@@ -79,6 +79,18 @@
 .teacher-welcome{height:260px;border-radius:12px;background:linear-gradient(135deg,#172a52,#3157d5);color:#fff;padding:45px}.teacher-welcome span{opacity:.7;text-transform:uppercase;font-size:11px}.teacher-welcome h1{font-size:32px;margin:8px 0}.teacher-welcome p{opacity:.8}.profile-card{padding:24px;display:flex;align-items:center;gap:20px}.avatar.large{width:72px;height:72px;font-size:24px}.profile-card>div:last-child{display:grid;grid-template-columns:110px 1fr;gap:7px}.profile-card span{color:var(--muted);font-size:12px}.capitalize{text-transform:capitalize}
 .login-page{min-height:100vh;background:linear-gradient(135deg,#f6f8fc 0%,#edf2fb 100%);display:flex;align-items:center;justify-content:center;position:relative;padding:100px 16px 32px;box-sizing:border-box}.login-brand{position:absolute;top:28px;left:38px;display:flex;align-items:center;gap:9px}.login-brand img{width:54px;height:54px}.login-brand div{display:flex;flex-direction:column;color:var(--navy)}.login-brand span{font-size:10px;color:#8791a2;letter-spacing:1px}.login-card{width:min(390px,100%);background:#fff;border:1px solid var(--line);border-radius:14px;padding:30px;box-shadow:0 18px 50px rgba(23,42,82,.12)}.login-heading{margin-bottom:20px}.login-heading span{color:var(--blue);font-size:11px;text-transform:uppercase;font-weight:800}.login-heading h1{color:var(--navy);font-size:25px;margin:5px 0}.login-heading p{color:var(--muted);font-size:12px;margin:0}.login-card label{display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:700;color:#475467;margin-bottom:14px}.login-card input{height:44px;border:1px solid var(--line);border-radius:8px;padding:0 12px;outline:none}.login-card input:focus{border-color:#6d87de;box-shadow:0 0 0 3px #edf2ff}.login-card .login-switch{margin-top:10px}.login-card button:disabled{opacity:.55;cursor:not-allowed}.alert{border-radius:7px;padding:9px 11px;font-size:12px;margin-bottom:12px}.alert.error{background:#feeef1;color:#ad3547}.alert.success{background:#eaf8f2;color:#168963}
 .secondary.full{width:100%;box-sizing:border-box}
+.role-choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.role-option{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:18px 8px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--navy);cursor:pointer;transition:.15s}
+.role-option svg{color:var(--blue)}
+.role-option strong{font-size:13px}
+.role-option span{font-size:10px;font-weight:500;color:var(--muted);text-align:center}
+.role-option:hover:not(:disabled){border-color:#6d87de;background:#f6f8ff;box-shadow:0 0 0 3px #edf2ff}
+.role-option:disabled{opacity:.55;cursor:not-allowed}
+.login-page{overflow:auto}
+.login-card select{height:44px;border:1px solid var(--line);border-radius:8px;padding:0 12px;outline:none;background:#fff;color:#475467;font:inherit;font-size:13px}
+.login-card select:focus{border-color:#6d87de;box-shadow:0 0 0 3px #edf2ff}
+.login-card select:disabled{background:#f5f7fb;color:#98a2b3;cursor:not-allowed}
+.register-hint{padding:10px 12px;border:1px dashed var(--line);border-radius:8px;background:#fbfcfe;color:var(--muted);font-size:11px;line-height:1.5;margin-bottom:14px}
 .password-input-wrap{position:relative;display:block;width:100%}
 .password-input-wrap input{width:100%;box-sizing:border-box;padding-right:44px}
 .password-toggle{position:absolute;top:50%;right:4px;transform:translateY(-50%);width:36px;height:36px;border:0;border-radius:6px;background:transparent;color:#667085;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
