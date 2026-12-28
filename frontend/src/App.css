@@ -91,6 +91,9 @@
 .login-card select:focus{border-color:#6d87de;box-shadow:0 0 0 3px #edf2ff}
 .login-card select:disabled{background:#f5f7fb;color:#98a2b3;cursor:not-allowed}
 .register-hint{padding:10px 12px;border:1px dashed var(--line);border-radius:8px;background:#fbfcfe;color:var(--muted);font-size:11px;line-height:1.5;margin-bottom:14px}
+.login-card .student-class-subjects{margin-bottom:14px}
+.login-card .student-class-subjects>.check-grid label{margin-bottom:0;cursor:pointer}
+.login-card .student-class-subjects input[type=checkbox]{width:auto;height:auto;padding:0;accent-color:#6d87de}
 .password-input-wrap{position:relative;display:block;width:100%}
 .password-input-wrap input{width:100%;box-sizing:border-box;padding-right:44px}
 .password-toggle{position:absolute;top:50%;right:4px;transform:translateY(-50%);width:36px;height:36px;border:0;border-radius:6px;background:transparent;color:#667085;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}

@@ -122,6 +122,18 @@ app.get('/api/auth/classes', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get('/api/auth/subjects', async (req, res, next) => {
+  try {
+    const classId = Number(req.query.classId);
+    if (!Number.isInteger(classId) || classId <= 0) return res.status(400).json({ message: 'Select a valid class' });
+    const [rows] = await db.execute(
+      'SELECT s.id,s.name FROM subjects s JOIN class_subjects cs ON cs.subject_id=s.id WHERE cs.class_id=? AND s.active=TRUE ORDER BY s.name',
+      [classId]
+    );
+    res.json(rows);
+  } catch (error) { next(error); }
+});
+
 app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
   const clean = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
   const digits = value => clean(value, 30).replace(/\D/g, '');
@@ -138,11 +150,14 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
   const gender = ['Male', 'Female'].includes(genderValue) ? genderValue : '';
   const admissionDate = /^\d{4}-\d{2}-\d{2}$/.test(clean(req.body.admission_date, 10)) ? clean(req.body.admission_date, 10) : '';
   const classId = req.body.class_id === '' || req.body.class_id === null || req.body.class_id === undefined ? null : Number(req.body.class_id);
+  const requestedSubjects = role === 'student' && Array.isArray(req.body.subject_ids) ? req.body.subject_ids : [];
+  const subjectIds = [...new Set(requestedSubjects.map(id => Number(id)))];
 
   if (!name) return res.status(400).json({ message: 'Name is required and must be 150 characters or fewer' });
   if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address' });
   if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) return res.status(400).json({ message: 'Password must be at least 8 characters and no more than 72 bytes' });
   if (classId !== null && (!Number.isInteger(classId) || classId <= 0)) return res.status(400).json({ message: 'Select a valid class' });
+  if (subjectIds.some(id => !Number.isInteger(id) || id <= 0)) return res.status(400).json({ message: 'Select valid subjects' });
 
   const passwordHash = await bcrypt.hash(password, 12);
   const connection = await db.getConnection();
@@ -153,6 +168,16 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
     if (classId !== null) {
       const [classes] = await connection.execute('SELECT id FROM classes WHERE id=? AND active=TRUE LIMIT 1', [classId]);
       if (!classes.length) return res.status(400).json({ message: 'Selected class does not exist' });
+    }
+
+    if (subjectIds.length) {
+      if (classId === null) return res.status(400).json({ message: 'Select a class before assigning subjects' });
+      const placeholders = subjectIds.map(() => '?').join(',');
+      const [availableSubjects] = await connection.execute(
+        `SELECT subject_id FROM class_subjects WHERE class_id=? AND subject_id IN (${placeholders})`,
+        [classId, ...subjectIds]
+      );
+      if (availableSubjects.length !== subjectIds.length) return res.status(400).json({ message: 'Every selected subject must be assigned to the selected class' });
     }
 
     const [roles] = await connection.execute('SELECT id FROM roles WHERE name=? LIMIT 1', [role]);
@@ -178,6 +203,9 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
         [user.insertId, nextIdentifier, nextIdentifier, nextIdentifier, name, fatherName || null, guardianPhone || null, studentPhone || null, gender || null, classId, admissionDate || null, address || null]
       );
       if (classId !== null) await connection.execute('INSERT INTO student_class_history(student_id,class_id) VALUES (?,?)', [student.insertId, classId]);
+      for (const subjectId of subjectIds) {
+        await connection.execute('INSERT INTO student_subjects(student_id,subject_id) VALUES (?,?)', [student.insertId, subjectId]);
+      }
     }
     await connection.commit();
     res.status(201).json({ message: 'Account created. You can now sign in.' });

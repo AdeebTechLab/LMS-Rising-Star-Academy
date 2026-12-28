@@ -226,7 +226,7 @@ function App() {
 }
 
 function emptyRegistration(admissionDate = '') {
-  return { name: '', father_name: '', email: '', password: '', confirmPassword: '', gender: '', class_id: '', guardian_phone: '', student_phone: '', admission_date: admissionDate, address: '', phone: '' };
+  return { name: '', father_name: '', email: '', password: '', confirmPassword: '', gender: '', class_id: '', subject_ids: [], guardian_phone: '', student_phone: '', admission_date: admissionDate, address: '', phone: '' };
 }
 
 function Login({ onLogin }) {
@@ -236,6 +236,8 @@ function Login({ onLogin }) {
   const [registerRole, setRegisterRole] = useState('student');
   const [registration, setRegistration] = useState(() => emptyRegistration());
   const [classes, setClasses] = useState([]);
+  const [classSubjects, setClassSubjects] = useState([]);
+  const [subjectsLoading, setSubjectsLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
@@ -256,6 +258,23 @@ function Login({ onLogin }) {
       .catch(() => { if (active) setClasses([]); });
     return () => { active = false; };
   }, [view, registerRole]);
+  useEffect(() => {
+    if (view !== 'register' || registerRole !== 'student' || !registration.class_id) {
+      setClassSubjects([]);
+      setSubjectsLoading(false);
+      return;
+    }
+    let active = true;
+    setSubjectsLoading(true);
+    api.get('/auth/subjects', { params: { classId: registration.class_id } })
+      .then(r => { if (active) { setClassSubjects(r.data); setSubjectsLoading(false); } })
+      .catch(() => { if (active) { setClassSubjects([]); setSubjectsLoading(false); } });
+    return () => { active = false; };
+  }, [view, registerRole, registration.class_id]);
+  const selectedSubjectIds = registration.subject_ids.map(Number);
+  const allSubjectsSelected = classSubjects.length > 0 && classSubjects.every(subject => selectedSubjectIds.includes(Number(subject.id)));
+  const toggleSubject = subjectId => setRegistration(current => ({ ...current, subject_ids: current.subject_ids.includes(subjectId) ? current.subject_ids.filter(id => id !== subjectId) : [...current.subject_ids, subjectId] }));
+  const toggleAllSubjects = () => setRegistration(current => ({ ...current, subject_ids: allSubjectsSelected ? [] : classSubjects.map(subject => Number(subject.id)) }));
   const submit = async (event) => {
     event.preventDefault();
     setLoading(true); setError('');
@@ -275,9 +294,14 @@ function Login({ onLogin }) {
           address: registration.address
         };
         if (registerRole === 'student') {
+          if (registration.class_id && classSubjects.length > 0 && registration.subject_ids.length === 0) {
+            setError('Select at least one subject for your class');
+            return;
+          }
           Object.assign(payload, {
             gender: registration.gender,
             class_id: registration.class_id,
+            subject_ids: registration.subject_ids,
             guardian_phone: registration.guardian_phone,
             student_phone: registration.student_phone,
             admission_date: registration.admission_date
@@ -334,7 +358,24 @@ function Login({ onLogin }) {
             {registerRole === 'student' ? (
               <>
                 <label>Gender<select value={registration.gender} onChange={e => setRegistration({ ...registration, gender: e.target.value })} required><option value="">Select gender</option><option>Male</option><option>Female</option></select></label>
-                <label>Class<select value={registration.class_id} onChange={e => setRegistration({ ...registration, class_id: e.target.value })} required={classes.length > 0} disabled={!classes.length}><option value="">{classes.length ? 'Select class' : 'No classes available yet'}</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.section ? ` — ${c.section}` : ''}</option>)}</select></label>
+                <label>Class<select value={registration.class_id} onChange={e => setRegistration({ ...registration, class_id: e.target.value, subject_ids: [] })} required={classes.length > 0} disabled={!classes.length}><option value="">{classes.length ? 'Select class' : 'No classes available yet'}</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}{c.section ? ` — ${c.section}` : ''}</option>)}</select></label>
+                {registration.class_id ? (
+                  <div className="student-class-subjects">
+                    <strong>Subjects</strong>
+                    {subjectsLoading ? (
+                      <p>Loading subjects...</p>
+                    ) : classSubjects.length ? (
+                      <div className="check-grid">
+                        <label><input type="checkbox" checked={allSubjectsSelected} onChange={toggleAllSubjects} />Select all</label>
+                        {classSubjects.map(subject => (
+                          <label key={subject.id}><input type="checkbox" checked={selectedSubjectIds.includes(Number(subject.id))} onChange={() => toggleSubject(Number(subject.id))} />{subject.name}</label>
+                        ))}
+                      </div>
+                    ) : (
+                      <p>No subjects available for this class yet.</p>
+                    )}
+                  </div>
+                ) : null}
                 <label>Guardian Phone<input inputMode="numeric" value={registration.guardian_phone} onChange={e => setRegistration({ ...registration, guardian_phone: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 03001234567" maxLength={30} /></label>
                 <label>Student Phone<input inputMode="numeric" value={registration.student_phone} onChange={e => setRegistration({ ...registration, student_phone: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 03001234567" maxLength={30} /></label>
                 <label>Admission Date<input type="date" value={registration.admission_date} onChange={e => setRegistration({ ...registration, admission_date: e.target.value })} /></label>
@@ -346,7 +387,7 @@ function Login({ onLogin }) {
             <label>Email<input type="email" value={registration.email} onChange={e => setRegistration({ ...registration, email: e.target.value })} placeholder="Enter your email" autoComplete="email" required maxLength={150} /></label>
             <PasswordInput label="Password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} />
             <PasswordInput label="Confirm Password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" minLength={8} />
-            <div className="register-hint">{registerRole === 'student' ? 'Subjects will be assigned by the admin after your registration.' : 'Class and subject assignments will be added by the admin after your registration.'}</div>
+            <div className="register-hint">{registerRole === 'student' ? 'Select your class and the subjects you will study.' : 'Class and subject assignments will be added by the admin after your registration.'}</div>
           </>
         ) : view === 'login' && (
           <>
