@@ -913,13 +913,29 @@ app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (r
       LEFT JOIN classes c ON c.id=s.class_id
       WHERE tsa.teacher_id=? AND s.active=TRUE
       ORDER BY s.name`,[teacherId]);
+    const [students]=await db.execute(`SELECT DISTINCT s.id,s.serial_number,s.roll_number,s.registration_number,
+      s.name,s.father_name,s.guardian_phone,c.id class_id,c.name class_name,c.section,
+      (SELECT GROUP_CONCAT(DISTINCT sub.name ORDER BY sub.name SEPARATOR ', ')
+       FROM student_subjects ss
+       JOIN subjects sub ON sub.id=ss.subject_id
+       JOIN teacher_subject_assignments tsa ON tsa.subject_id=sub.id
+       WHERE ss.student_id=s.id AND tsa.teacher_id=? AND sub.class_id=s.class_id) subject_names
+      FROM students s
+      JOIN classes c ON c.id=s.class_id
+      JOIN teacher_subject_assignments tsa ON tsa.teacher_id=?
+      JOIN subjects assigned_subject ON assigned_subject.id=tsa.subject_id AND assigned_subject.class_id=s.class_id
+      WHERE s.status='active' AND c.active=TRUE
+      ORDER BY
+        CAST(s.serial_number AS UNSIGNED),
+        s.roll_number`,[teacherId,teacherId]);
     res.json({
       classes,
       subjects:subjects.map(subject=>({
         ...subject,
         classIds:subject.class_id?[Number(subject.class_id)]:[],
         classNames:subject.class_name?`${subject.class_name}${subject.class_section?` - ${subject.class_section}`:''}`:''
-      }))
+      })),
+      students
     });
   } catch(error){next(error);}
 });
