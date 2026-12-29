@@ -2001,9 +2001,6 @@ function Profile({user,onUserUpdated}){
             <span className={`teacher-status ${hasAssignment?'active':'deactivated'}`}>{statusLabel}</span>
           </div>}
         </div>
-        <div className="profile-section-heading">
-          <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
-        </div>
         <div className="table-wrap profile-information-wrap">
           <table className="profile-information-table">
             <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
@@ -2372,7 +2369,6 @@ function StudentProfile({user,onUserUpdated}){
       {!subjects.length&&<div className="student-empty">No courses assigned yet.</div>}
     </section>
     <section className="panel profile-card profile-details-card profile-info-card">
-      <div className="profile-section-heading"><div><h3>Personal information</h3><p>Details from your school record</p></div></div>
       <div className="profile-info-groups">
         {infoGroups.map(({title,Icon,rows})=>(
           <div className="profile-info-group" key={title}>
