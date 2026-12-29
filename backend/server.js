@@ -919,7 +919,12 @@ app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (r
        FROM student_subjects ss
        JOIN subjects sub ON sub.id=ss.subject_id
        JOIN teacher_subject_assignments tsa ON tsa.subject_id=sub.id
-       WHERE ss.student_id=s.id AND tsa.teacher_id=? AND sub.class_id=s.class_id) subject_names
+       WHERE ss.student_id=s.id AND tsa.teacher_id=? AND sub.class_id=s.class_id) subject_names,
+      (SELECT GROUP_CONCAT(DISTINCT sub.id ORDER BY sub.id SEPARATOR ',')
+       FROM student_subjects ss
+       JOIN subjects sub ON sub.id=ss.subject_id
+       JOIN teacher_subject_assignments tsa ON tsa.subject_id=sub.id
+       WHERE ss.student_id=s.id AND tsa.teacher_id=? AND sub.class_id=s.class_id) subject_ids
       FROM students s
       JOIN classes c ON c.id=s.class_id
       JOIN teacher_subject_assignments tsa ON tsa.teacher_id=?
@@ -927,7 +932,7 @@ app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (r
       WHERE s.status='active' AND c.active=TRUE
       ORDER BY
         CAST(s.serial_number AS UNSIGNED),
-        s.roll_number`,[teacherId,teacherId]);
+        s.roll_number`,[teacherId,teacherId,teacherId]);
     res.json({
       classes,
       subjects:subjects.map(subject=>({
@@ -935,7 +940,10 @@ app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (r
         classIds:subject.class_id?[Number(subject.class_id)]:[],
         classNames:subject.class_name?`${subject.class_name}${subject.class_section?` - ${subject.class_section}`:''}`:''
       })),
-      students
+      students:students.map(student=>({
+        ...student,
+        subject_ids:student.subject_ids?String(student.subject_ids).split(',').map(Number):[]
+      }))
     });
   } catch(error){next(error);}
 });
@@ -1166,8 +1174,12 @@ app.get('/api/assessments', authenticate, authorize('admin','teacher'), async (r
     )`:'';
     const params=req.user.role==='teacher'?[req.user.id]:[];
     const [rows]=await db.execute(`SELECT a.*,c.name class_name,s.name subject_name,
-      (SELECT COUNT(*) FROM students st WHERE st.class_id=a.class_id AND st.status='active') active_student_count,
-      (SELECT COUNT(*) FROM results r JOIN students st ON st.id=r.student_id
+      (SELECT COUNT(*) FROM students st
+       JOIN student_subjects ss ON ss.student_id=st.id AND ss.subject_id=a.subject_id
+       WHERE st.class_id=a.class_id AND st.status='active') active_student_count,
+      (SELECT COUNT(*) FROM results r
+       JOIN students st ON st.id=r.student_id
+       JOIN student_subjects ss ON ss.student_id=st.id AND ss.subject_id=a.subject_id
        WHERE r.assessment_id=a.id AND st.class_id=a.class_id AND st.status='active') entered_result_count
       FROM assessments a JOIN classes c ON c.id=a.class_id JOIN subjects s ON s.id=a.subject_id
       ${teacherFilter} ORDER BY a.examination_date DESC,a.id DESC`,params);
@@ -1268,7 +1280,8 @@ app.get('/api/results/:assessmentId', authenticate, authorize('admin','teacher')
     }
     const [students]=await db.execute(`SELECT s.id,s.roll_number,s.name,s.father_name,s.guardian_phone,r.obtained_marks
       FROM students s LEFT JOIN results r ON r.student_id=s.id AND r.assessment_id=?
-      WHERE s.class_id=? AND s.status='active' ORDER BY s.roll_number`,[req.params.assessmentId,assessment[0].class_id]);
+      JOIN student_subjects ss ON ss.student_id=s.id AND ss.subject_id=?
+      WHERE s.class_id=? AND s.status='active' ORDER BY s.roll_number`,[req.params.assessmentId,assessment[0].subject_id,assessment[0].class_id]);
     res.json({assessment:assessment[0],students});
   } catch(error){next(error);}
 });
@@ -1287,7 +1300,8 @@ app.get('/api/results/:assessmentId/pdf', authenticate, authorize('admin','teach
     }
     const [students]=await db.execute(`SELECT s.roll_number,s.name,r.obtained_marks
       FROM students s LEFT JOIN results r ON r.student_id=s.id AND r.assessment_id=?
-      WHERE s.class_id=? AND s.status='active' ORDER BY s.roll_number`,[assessmentId,assessment.class_id]);
+      JOIN student_subjects ss ON ss.student_id=s.id AND ss.subject_id=?
+      WHERE s.class_id=? AND s.status='active' ORDER BY s.roll_number`,[assessmentId,assessment.subject_id,assessment.class_id]);
     const [uploaders]=await db.execute(`SELECT t.name,t.phone,t.email,MAX(r.uploaded_at) latest_upload
       FROM results r
       JOIN teachers t ON t.user_id=r.uploaded_by
@@ -1329,10 +1343,13 @@ app.post('/api/results', authenticate, authorize('admin','teacher'), async (req,
       return res.status(403).json({message:'You are not assigned to this assessment'});
     }
     if(req.user.role==='teacher'){
-      const [[{studentCount}]] = await connection.query("SELECT COUNT(*) AS studentCount FROM students WHERE class_id=? AND status='active'",[a[0].class_id]);
+      const [[{studentCount}]] = await connection.query(`SELECT COUNT(*) AS studentCount
+        FROM students s JOIN student_subjects ss ON ss.student_id=s.id AND ss.subject_id=?
+        WHERE s.class_id=? AND s.status='active'`,[a[0].subject_id,a[0].class_id]);
       const [[{enteredCount}]] = await connection.query(`SELECT COUNT(*) AS enteredCount FROM results r
         JOIN students s ON s.id=r.student_id
-        WHERE r.assessment_id=? AND s.class_id=? AND s.status='active'`,[assessmentId,a[0].class_id]);
+        JOIN student_subjects ss ON ss.student_id=s.id AND ss.subject_id=?
+        WHERE r.assessment_id=? AND s.class_id=? AND s.status='active'`,[a[0].subject_id,assessmentId,a[0].class_id]);
       if(Number(studentCount)>0&&Number(enteredCount)>=Number(studentCount)){
         await connection.rollback();
         return res.status(403).json({message:'All student marks are complete. You can view the results but cannot edit them.'});
@@ -1344,10 +1361,12 @@ app.post('/api/results', authenticate, authorize('admin','teacher'), async (req,
         await connection.rollback();
         return res.status(400).json({message:`Marks must not exceed the test total for student ${row.studentId}`});
       }
-      const [students]=await connection.execute("SELECT id FROM students WHERE id=? AND class_id=? AND status='active'",[row.studentId,a[0].class_id]);
+      const [students]=await connection.execute(`SELECT s.id FROM students s
+        JOIN student_subjects ss ON ss.student_id=s.id AND ss.subject_id=?
+        WHERE s.id=? AND s.class_id=? AND s.status='active'`,[a[0].subject_id,row.studentId,a[0].class_id]);
       if(!students.length){
         await connection.rollback();
-        return res.status(400).json({message:`Student ${row.studentId} is not active in this assessment's class`});
+        return res.status(400).json({message:`Student ${row.studentId} is not actively enrolled in this assessment's class and subject`});
       }
       await connection.execute(`INSERT INTO results(assessment_id,student_id,obtained_marks,uploaded_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE obtained_marks=VALUES(obtained_marks),uploaded_by=VALUES(uploaded_by),uploaded_at=CURRENT_TIMESTAMP`,[assessmentId,row.studentId,marks,req.user.id]);
     }

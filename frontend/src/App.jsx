@@ -211,7 +211,7 @@ function App() {
             {visiblePage === 'My Profile' && <StudentProfile user={auth.user} onUserUpdated={updateAuthUser} />}
           </>}
           {auth.user.role!=='student'&&<>
-          {visiblePage === 'Dashboard' && <Dashboard role={auth.user.role} onOpenStudents={()=>setPage('My Students')} />}
+          {visiblePage === 'Dashboard' && <Dashboard role={auth.user.role} onOpenStudents={()=>setPage('My Students')} onOpenUploadResults={()=>setPage('Upload Results')} onOpenMyClasses={()=>setPage('My Classes')} />}
           {visiblePage === 'Classes' && <Classes />}
           {visiblePage === 'Students' && <Students />}
           {visiblePage === 'Attendance' && <Attendance />}
@@ -429,12 +429,12 @@ function Login({ onLogin }) {
   );
 }
 
-function Dashboard({ role, onOpenStudents }) {
+function Dashboard({ role, onOpenStudents, onOpenUploadResults, onOpenMyClasses }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     if (role === 'admin') api.get('/dashboard').then(r => setData(r.data)).catch(() => setData(null));
   }, [role]);
-  if (role !== 'admin') return <TeacherDashboard onOpenStudents={onOpenStudents} />;
+  if (role !== 'admin') return <TeacherDashboard onOpenStudents={onOpenStudents} onOpenUploadResults={onOpenUploadResults} onOpenMyClasses={onOpenMyClasses} />;
   if (!data) return <Loading />;
   const cards = [
     ['Total Students', data.students, Users, 'blue'], ['Total Classes', data.classes, School, 'purple'],
@@ -467,7 +467,7 @@ function Dashboard({ role, onOpenStudents }) {
 
 function Loading(){ return <div className="loading"><span/><span/><span/></div>; }
 
-function TeacherDashboard({onOpenStudents}){
+function TeacherDashboard({onOpenStudents,onOpenUploadResults,onOpenMyClasses}){
   const [assignments,setAssignments]=useState(null);
   const [assessments,setAssessments]=useState(null);
   const [error,setError]=useState('');
@@ -499,14 +499,19 @@ function TeacherDashboard({onOpenStudents}){
     <div className="teacher-welcome"><div><span>Welcome back</span><h1>Teacher Dashboard</h1><p>Manage your assigned classes and results.</p></div></div>
     <div className="stat-grid">
       {cards.map(([title,value,Icon,color])=>{
-        const clickable=title==='My students';
+        const isStudentsCard=title==='My students';
+        const isResultsCard=title==='Total tests'||title==='Results pending';
+        const isClassesCard=title==='Assigned classes'||title==='Assigned subjects';
+        const clickable=isStudentsCard||isResultsCard||isClassesCard;
+        const openCard=isStudentsCard?onOpenStudents:isClassesCard?onOpenMyClasses:onOpenUploadResults;
         return <div
           className={`stat-card${clickable?' teacher-clickable':''}`}
           key={title}
           role={clickable?'button':undefined}
           tabIndex={clickable?0:undefined}
-          onClick={clickable?onOpenStudents:undefined}
-          onKeyDown={clickable?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onOpenStudents();}}:undefined}
+          aria-label={clickable?`Open ${isStudentsCard?'My Students':isClassesCard?'My Classes':'Upload Results'}`:undefined}
+          onClick={clickable?openCard:undefined}
+          onKeyDown={clickable?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();openCard();}}:undefined}
         ><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{Number(value).toLocaleString()}</strong></div></div>;
       })}
     </div>
@@ -556,31 +561,42 @@ function TeacherStudents(){
   const classes=assignments.classes||[];
   const subjects=assignments.subjects||[];
   const students=assignments.students||[];
+  const subjectNameCounts=subjects.reduce((counts,subject)=>{
+    counts[subject.name]=(counts[subject.name]||0)+1;
+    return counts;
+  },{});
   const classSubjects=subjects.filter(subject=>!classFilter||Number(subject.class_id)===Number(classFilter));
   const visibleStudents=students.filter(student=>{
     if(classFilter&&Number(student.class_id)!==Number(classFilter))return false;
-    if(subjectFilter&&!String(student.subject_names||'').split(', ').includes(
-      subjects.find(subject=>String(subject.id)===subjectFilter)?.name||''
-    ))return false;
+    if(subjectFilter&&!(student.subject_ids||[]).some(subjectId=>String(subjectId)===subjectFilter))return false;
     return true;
   });
   return <>
     <PageHeader title="My Students" subtitle={`${visibleStudents.length} of ${students.length} assigned students`}/>
-    <div className="teacher-student-filters">
-      <label>Class
-        <select value={classFilter} onChange={event=>{setClassFilter(event.target.value);setSubjectFilter('');}}>
-          <option value="">All assigned classes</option>
-          {classes.map(classItem=><option key={classItem.id} value={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</option>)}
-        </select>
-      </label>
-      <label>Subject
-        <select value={subjectFilter} onChange={event=>setSubjectFilter(event.target.value)}>
-          <option value="">All assigned subjects</option>
-          {classSubjects.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}
-        </select>
-      </label>
-      {(classFilter||subjectFilter)&&<button type="button" className="secondary" onClick={()=>{setClassFilter('');setSubjectFilter('');}}>Clear filters</button>}
-    </div>
+    <section className="result-selection-panel student-selection-panel">
+      <div className="result-selection-intro">
+        <span>STUDENT FILTERS</span>
+        <h2>Find assigned students</h2>
+        <p>Filter your roster by class and subject.</p>
+      </div>
+      <div className="result-selection-fields student-selection-fields">
+        <label className="result-selection-field"><span><i>01</i>Class</span>
+          <select aria-label="Filter students by class" value={classFilter} onChange={event=>{setClassFilter(event.target.value);setSubjectFilter('');}}>
+            <option value="">All assigned classes</option>
+            {classes.map(classItem=><option key={classItem.id} value={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</option>)}
+          </select>
+        </label>
+        <label className="result-selection-field"><span><i>02</i>Subject</span>
+          <select aria-label="Filter students by subject" value={subjectFilter} onChange={event=>setSubjectFilter(event.target.value)}>
+            <option value="">All assigned subjects</option>
+            {classSubjects.map(subject=><option key={subject.id} value={subject.id}>
+              {subjectNameCounts[subject.name]>1?`${subject.name} — ${subject.classNames||subject.class_name}`:subject.name}
+            </option>)}
+          </select>
+        </label>
+      </div>
+      {(classFilter||subjectFilter)&&<div className="student-filter-actions"><button type="button" className="secondary" onClick={()=>{setClassFilter('');setSubjectFilter('');}}>Clear filters</button></div>}
+    </section>
     <section className="panel teacher-student-list">
       {visibleStudents.length?<Table headers={['S.No.','Roll No.','Student Name','Father/Guardian Name','Class','Subjects']} rows={visibleStudents.map((student,index)=>[
         index+1,
@@ -1802,9 +1818,16 @@ function TeacherResults({adminView=false}){
     {adminView?<div className="welcome-row"><div><span>Management</span><h1>Results Entry</h1><p>Enter and save student marks for a selected test</p></div>{data?.students.length>0&&<button type="button" className="primary my-results-header-download" onClick={downloadSelectedResults} disabled={downloading}><Download size={17}/>{downloading?'Preparing PDF...':'Download PDF'}</button>}</div>:<PageHeader title="Upload Results" subtitle="Enter and save student marks for a selected test"/>}
     {message&&<div className={`alert ${message.type}`} role="status">{message.text}</div>}
     <section className="result-selection-panel">
-      <label><span>Class</span><select aria-label="Filter results entry by class" value={classFilter} onChange={e=>{setClassFilter(e.target.value);setAssessmentId('');}}><option value="">All classes</option>{classOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label><span>Subject</span><select aria-label="Filter results entry by subject" value={subjectFilter} onChange={e=>{setSubjectFilter(e.target.value);setAssessmentId('');}}><option value="">All subjects</option>{subjectOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label><span>Test</span><select aria-label="Select test" value={assessmentId} onChange={e=>{setAssessmentId(e.target.value);setMessage(null);}}><option value="">Choose a test to enter marks</option>{filteredAssessments.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <div className="result-selection-intro">
+        <span>RESULT ENTRY</span>
+        <h2>Select a test</h2>
+        <p>Choose the class and subject first, then select the test to enter student marks.</p>
+      </div>
+      <div className="result-selection-fields">
+        <label className="result-selection-field"><span><i>01</i>Class</span><select aria-label="Filter results entry by class" value={classFilter} onChange={e=>{setClassFilter(e.target.value);setAssessmentId('');}}><option value="">All classes</option>{classOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="result-selection-field"><span><i>02</i>Subject</span><select aria-label="Filter results entry by subject" value={subjectFilter} onChange={e=>{setSubjectFilter(e.target.value);setAssessmentId('');}}><option value="">All subjects</option>{subjectOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="result-selection-field"><span><i>03</i>Test</span><select aria-label="Select test" value={assessmentId} onChange={e=>{setAssessmentId(e.target.value);setMessage(null);}}><option value="">Choose a test</option>{filteredAssessments.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      </div>
     </section>
     {studentsLoading&&<div className="result-empty">Loading class roster and saved marks...</div>}
     {data&&<>
@@ -1827,12 +1850,12 @@ function TeacherResults({adminView=false}){
       </div>
       <section className="panel result-entry-panel">
         <div className="result-entry-head">
-          <div><span>Class roster</span><h3>Enter student marks</h3></div>
+          <div><span>Students enrolled in this subject</span><h3>Enter student marks</h3></div>
           <div className="result-entry-tools">
             <label className="result-search"><Search size={16}/><input aria-label="Search students" type="search" placeholder="Search name or roll" value={search} onChange={e=>setSearch(e.target.value)}/></label>
           </div>
         </div>
-        {!data.students.length?<div className="result-empty">No active students are enrolled in this class.</div>:!filteredStudents.length?<div className="result-empty">No students match this search.</div>:<Table headers={['Roll','Student','Obtained marks','Percentage','Entry status',...(adminView?['WhatsApp']:[])]} rows={filteredStudents.map(student=>{
+        {!data.students.length?<div className="result-empty">No active students are enrolled in this test's subject.</div>:!filteredStudents.length?<div className="result-empty">No students match this search.</div>:<Table headers={['Roll','Student','Obtained marks','Percentage','Entry status',...(adminView?['WhatsApp']:[])]} rows={filteredStudents.map(student=>{
           const valid=isValidMark(student.obtained_marks,data.assessment.total_marks);
           const hasValue=student.obtained_marks!==null&&student.obtained_marks!=='';
           const percentage=valid?`${(100*Number(student.obtained_marks)/Number(data.assessment.total_marks)).toFixed(1)}%`:'—';
@@ -1902,11 +1925,18 @@ function TeacherMyResults({role='teacher'}){
   return <>
     <div className="welcome-row"><div><span>Management</span><h1>My Results</h1><p>View marks for tests in your assigned classes</p></div>{data&&<button type="button" className="primary my-results-header-download" onClick={downloadResults} disabled={downloading}><Download size={17}/>{downloading?'Preparing PDF...':'Download PDF'}</button>}</div>
     {message&&<div className="alert error">{message}</div>}
-    <div className="toolbar my-results-toolbar">
-      <label><span>Class</span><select aria-label="Filter results by class" value={classFilter} onChange={e=>{setClassFilter(e.target.value);setAssessmentId('');}}><option value="">All classes</option>{classOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label><span>Subject</span><select aria-label="Filter results by subject" value={subjectFilter} onChange={e=>{setSubjectFilter(e.target.value);setAssessmentId('');}}><option value="">All subjects</option>{subjectOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label><span>Test</span><select aria-label="Select test" value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">Select test</option>{filteredAssessments.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-    </div>
+    <section className="result-selection-panel my-results-selection-panel">
+      <div className="result-selection-intro">
+        <span>RESULT FILTERS</span>
+        <h2>Find your results</h2>
+        <p>Choose a class, subject, and test to view the marks.</p>
+      </div>
+      <div className="result-selection-fields">
+        <label className="result-selection-field"><span><i>01</i>Class</span><select aria-label="Filter results by class" value={classFilter} onChange={e=>{setClassFilter(e.target.value);setAssessmentId('');}}><option value="">All classes</option>{classOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="result-selection-field"><span><i>02</i>Subject</span><select aria-label="Filter results by subject" value={subjectFilter} onChange={e=>{setSubjectFilter(e.target.value);setAssessmentId('');}}><option value="">All subjects</option>{subjectOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="result-selection-field"><span><i>03</i>Test</span><select aria-label="Select test" value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">Select test</option>{filteredAssessments.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      </div>
+    </section>
     {data&&<section className="panel">
       <div className="my-result-meta">
         <div className="my-result-meta-heading"><span>Assessment results</span><h3>{data.assessment.name}</h3></div>
