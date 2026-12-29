@@ -2007,7 +2007,8 @@ function Profile({user,onUserUpdated}){
           <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
         </div>
         <div className="table-wrap profile-information-wrap">
-          <table className="profile-information-table">
+          <table className="profile-information-table" aria-label="Profile information">
+            <colgroup><col className="profile-information-label-column"/><col/></colgroup>
             <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
             <tbody>{details.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
           </table>
@@ -2378,7 +2379,8 @@ function StudentProfile({user,onUserUpdated}){
         <div><h3>Personal information</h3><p>Complete student profile and academic details</p></div>
       </div>
       <div className="table-wrap profile-information-wrap">
-        <table className="profile-information-table">
+        <table className="profile-information-table" aria-label="Student personal information">
+          <colgroup><col className="profile-information-label-column"/><col/></colgroup>
           <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
           <tbody>{personalDetails.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
         </table>
