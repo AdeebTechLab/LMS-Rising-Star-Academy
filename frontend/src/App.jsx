@@ -1995,7 +1995,7 @@ function Profile({user,onUserUpdated}){
           <div className="profile-hero-copy">
             <span className="profile-eyebrow">ACCOUNT PROFILE</span>
             <h2>{name}</h2>
-            <p>{isTeacher?'Your profile and teaching classes':'Account information'}</p>
+            <p>{isTeacher?'Your personal and contact information':'Account information'}</p>
           </div>
           {isTeacher&&<div className="profile-hero-meta">
             <span className={`teacher-status ${hasAssignment?'active':'deactivated'}`}>{statusLabel}</span>
@@ -2004,8 +2004,11 @@ function Profile({user,onUserUpdated}){
         <div className="profile-section-heading">
           <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
         </div>
-        <div className="profile-details-grid">
-          {details.map(([label,value])=><div key={label} className={`profile-detail-item${label==='Address'?' profile-address':''}`}><span>{label}</span><strong>{value||'—'}</strong></div>)}
+        <div className="table-wrap profile-information-wrap">
+          <table className="profile-information-table">
+            <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
+            <tbody>{details.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
+          </table>
         </div>
       </section>}
     {editing&&<FormModal title="Edit My Profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
