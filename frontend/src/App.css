@@ -28,7 +28,7 @@
 .avatar span:before { content:''; }
 .menu-button { display:none; border:0;background:transparent;margin-right:10px; }
 .content { padding:24px 28px 40px; max-width:1500px; margin:auto; }
-.content.profile-content{max-width:none}
+.content.profile-content{width:100%;max-width:none;box-sizing:border-box}
 .welcome-row { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:20px; }
 .welcome-row span { color:#98a2b3; text-transform:uppercase; font-size:10px; letter-spacing:1.4px; }
 .welcome-row h1 { margin:4px 0 0; font-size:23px; color:var(--navy); }
@@ -398,8 +398,8 @@
 .profile-hero-copy p,.profile-section-heading p{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
 .profile-section-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 14px}
 .profile-section-heading h3{margin:0 0 4px;color:var(--navy);font-size:15px}
-.profile-information-wrap{display:block;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff}
-.profile-information-table{display:table;width:100%;min-width:100%;table-layout:fixed;border-collapse:collapse}
+.profile-details-card .profile-information-wrap{display:block;width:100%;max-width:none;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff}
+.profile-details-card .profile-information-table{display:table;width:100%;min-width:100%;max-width:none;box-sizing:border-box;table-layout:fixed;border-collapse:collapse}
 .profile-information-table th,.profile-information-table td{height:auto;min-height:48px;padding:13px 16px;border-bottom:1px solid #edf0f5;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 .profile-information-table thead th{height:42px;background:#f7f9fd;color:#667085;font-size:10px;letter-spacing:.6px}
 .profile-information-table tbody th{width:30%;background:#fbfcfe;color:#667085;font-size:11px;font-weight:700}
