@@ -606,7 +606,7 @@ function ProfileInformationTable({label,rows}){
     </div>
     {rows.map(([field,value])=><div className="profile-information-row" role="row" key={field}>
       <div className="profile-information-label" role="rowheader">{field}</div>
-      <div className="profile-information-value" role="cell">{value||'—'}</div>
+      <div className={`profile-information-value${field==='Name'||field==='Student name'?' profile-information-name':''}`} role="cell">{value||'—'}</div>
     </div>)}
   </div>;
 }
