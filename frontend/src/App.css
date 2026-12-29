@@ -373,7 +373,7 @@
   .login-card{padding:22px 16px}
   .modal-backdrop{padding:6px}
 }
-.profile-details-card{display:block;width:100%;max-width:1020px;box-sizing:border-box;padding:24px}
+.profile-details-card{display:block;width:100%;max-width:none;box-sizing:border-box;padding:24px}
 .profile-info-card{max-width:none;width:100%}
 .profile-security-card{background:linear-gradient(135deg,#fff 0%,#f8faff 100%);border:1px solid #e2e8f7}
 .profile-security-heading{display:flex;align-items:center;gap:13px;margin-bottom:20px}
@@ -397,8 +397,8 @@
 .profile-hero-copy p,.profile-section-heading p{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
 .profile-section-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 14px}
 .profile-section-heading h3{margin:0 0 4px;color:var(--navy);font-size:15px}
-.profile-information-wrap{border:1px solid var(--line);border-radius:10px;background:#fff}
-.profile-information-table{width:100%;table-layout:fixed;border-collapse:collapse}
+.profile-information-wrap{display:block;width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;background:#fff}
+.profile-information-table{display:table;width:100%;min-width:100%;table-layout:fixed;border-collapse:collapse}
 .profile-information-table th,.profile-information-table td{height:auto;min-height:48px;padding:13px 16px;border-bottom:1px solid #edf0f5;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 .profile-information-table thead th{height:42px;background:#f7f9fd;color:#667085;font-size:10px;letter-spacing:.6px}
 .profile-information-table tbody th{width:30%;background:#fbfcfe;color:#667085;font-size:11px;font-weight:700}
