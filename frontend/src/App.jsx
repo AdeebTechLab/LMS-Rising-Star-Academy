@@ -606,7 +606,7 @@ function ProfileInformationTable({label,rows}){
     </div>
     {rows.map(([field,value])=><div className="profile-information-row" role="row" key={field}>
       <div className="profile-information-label" role="rowheader">{field}</div>
-      <div className={`profile-information-value${field==='Name'||field==='Student name'?' profile-information-name':''}`} role="cell">{value||'—'}</div>
+      <div className={`profile-information-value${field.toLowerCase().includes('name')?' profile-information-name':''}`} role="cell">{value||'—'}</div>
     </div>)}
   </div>;
 }
@@ -1986,12 +1986,12 @@ function Profile({user,onUserUpdated}){
   const hasAssignment=assignments.classes.length>0||assignments.subjects.length>0;
   const statusLabel=hasAssignment?'Active':'Deactivated';
   const details=isTeacher?[
-      ['Name',profile.name||user.name],
-      ['Father / guardian name',profile.father_name],
-      ['Phone',profile.phone],
-      ['Email',profile.email],
-      ['Address',profile.address],
-      ['Account status',profile.active?'Active':'Inactive']
+      ['Full Name',profile.name||user.name||'Not Provided'],
+      ['Father / Guardian Name',profile.father_name||'Not Provided'],
+      ['Phone Number',profile.phone||'Not Provided'],
+      ['Email Address',profile.email||user.email||'Not Provided'],
+      ['Residential Address',profile.address||'Not Provided'],
+      ['Account Status',profile.active?'Active':'Inactive']
     ]:[
       ['Role',user.role],
       ['Email',profile.email||user.email||'—']
