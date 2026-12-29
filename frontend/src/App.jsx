@@ -506,7 +506,7 @@ function TeacherDashboard(){
       </section>
       <section className="panel">
         <div className="panel-head"><div><span>My subjects</span><h3>Assigned subjects</h3></div></div>
-        {subjects.length?<Table headers={['Subject','Classes']} rows={subjects.map(s=>[<strong key={`sub-${s.id}`}>{s.name}</strong>,s.classIds.length||'—'])}/>:<div className="result-empty">No subjects assigned yet.</div>}
+        {subjects.length?<Table headers={['Subject','Class']} rows={subjects.map(s=>[<strong key={`sub-${s.id}`}>{s.name}</strong>,s.classNames||'—'])}/>:<div className="result-empty">No subjects assigned yet.</div>}
       </section>
     </div>
     <section className="panel">
@@ -548,17 +548,11 @@ function ClassSubjectsEditor({classItem,subjects,onRefresh,onError}){
     if(busy)return;
     const current=(subject.classIds||[]).map(Number);
     if(!current.includes(classId))return;
-    const next=current.filter(id=>id!==classId);
-    if(!next.length){
-      if(!window.confirm(`"${subject.name}" exists only in this class. Remove it and delete the subject permanently? Its tests and marks will also be deleted.`))return;
-      setBusy(true);
-      try{await api.delete(`/subjects/${subject.id}`);await onRefresh();}
-      catch(e){onError(appError(e));}
-      finally{setBusy(false);}
-      return;
-    }
+    // Every subject belongs to exactly one class, so removing it here deletes
+    // the subject along with its tests and marks permanently.
+    if(!window.confirm(`"${subject.name}" belongs only to this class. Remove it and delete the subject permanently? Its tests and marks will also be deleted.`))return;
     setBusy(true);
-    try{await api.put(`/subjects/${subject.id}`,{name:subject.name,classIds:next});await onRefresh();}
+    try{await api.delete(`/subjects/${subject.id}`);await onRefresh();}
     catch(e){onError(appError(e));}
     finally{setBusy(false);}
   };
@@ -1165,7 +1159,7 @@ function Assessments({teacherView=false}){
       await load();
     }catch(e){setError(appError(e));}
   };
-  const availableSubjects=subjects.filter(subject=>!form.class_id||!subject.classIds?.length||subject.classIds.map(Number).includes(Number(form.class_id)));
+  const availableSubjects=form.class_id?subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(Number(form.class_id))):[];
   const openForm=()=>{setEditing(null);setError('');setForm({name:'',class_id:'',subject_id:'',total_marks:'',examination_date:'',status:'draft'});setOpen(true);};
   const editTest=row=>{
     setEditing(row.id);setError('');
@@ -1204,7 +1198,7 @@ function Assessments({teacherView=false}){
     <div className="test-toolbar">
       <label className="test-search"><Search size={16}/><input aria-label="Search tests" type="search" placeholder="Search test, class, or subject" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       <label><span>Class</span><select aria-label="Filter tests by class" value={classFilter} onChange={e=>setClassFilter(e.target.value)}><option value="">All classes</option>{classes.map(classItem=><option key={classItem.id} value={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</option>)}</select></label>
-      <label><span>Subject</span><select aria-label="Filter tests by subject" value={subjectFilter} onChange={e=>setSubjectFilter(e.target.value)}><option value="">All subjects</option>{subjects.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
+      <label><span>Subject</span><select aria-label="Filter tests by subject" value={subjectFilter} onChange={e=>setSubjectFilter(e.target.value)}><option value="">All subjects</option>{subjects.map(subject=><option key={subject.id} value={subject.id}>{subject.name}{subject.classNames?` - ${subject.classNames}`:''}</option>)}</select></label>
       {(search||classFilter||subjectFilter)&&<button className="secondary" onClick={()=>{setSearch('');setClassFilter('');setSubjectFilter('');}}>Reset</button>}
     </div>
     {open&&<FormModal title={editing?'Edit Test':'Create Test'} onClose={closeForm} onSubmit={submit}>
@@ -1274,20 +1268,44 @@ function Teachers(){
     setOpen(true);
   };
   const toggle=(key,id)=>setForm(f=>({...f,[key]:f[key].includes(id)?f[key].filter(x=>x!==id):[...f[key],id]}));
+  // Multiple classes can be ticked at once; each ticked class shows its own
+  // subject list below. A class implied by a ticked subject appears ticked, and
+  // unticking a class also removes that class's ticked subjects.
+  const classesOfSubject=id=>(subjects.find(item=>Number(item.id)===Number(id))?.classIds||[]).map(Number);
+  const assignedClassIds=[...new Set([...form.classIds.map(Number),...form.subjectIds.flatMap(classesOfSubject)])];
+  const orderedAssignedClassIds=classes.map(classItem=>Number(classItem.id)).filter(id=>assignedClassIds.includes(id));
+  const toggleAssignClass=classId=>{
+    if(assignedClassIds.includes(classId)){
+      setForm(f=>({...f,classIds:f.classIds.map(Number).filter(id=>id!==classId),subjectIds:f.subjectIds.filter(id=>!classesOfSubject(id).includes(classId))}));
+    }else{
+      setForm(f=>({...f,classIds:[...f.classIds.map(Number),classId]}));
+    }
+  };
+  const selectedSubjectLabels=form.subjectIds.map(id=>{
+    const subject=subjects.find(item=>Number(item.id)===Number(id));
+    return subject?`${subject.name}${subject.classNames?` - ${subject.classNames}`:''}`:null;
+  }).filter(Boolean);
   const hasTeacherAssignment=teacher=>(teacher.classIds||[]).length>0||(teacher.subjectIds||[]).length>0;
   const filteredRows=rows.filter(teacher=>{
     const query=search.trim().toLowerCase();
     const matchesSearch=!query||`${teacher.name||''} ${teacher.email||''} ${teacher.phone||''}`.toLowerCase().includes(query);
     return matchesSearch&&(statusFilter===''||(statusFilter==='active'&&hasTeacherAssignment(teacher))||(statusFilter==='inactive'&&!hasTeacherAssignment(teacher)));
   });
+  const teacherClassIds=teacher=>{
+    const implied=(teacher.subjectIds||[]).flatMap(subjectId=>(subjects.find(item=>Number(item.id)===Number(subjectId))?.classIds||[]).map(Number));
+    return [...new Set([...(teacher.classIds||[]).map(Number),...implied])];
+  };
   const summaries=[
     {label:'Teacher accounts',value:rows.length,Icon:Users,color:'blue'},
     {label:'Assigned accounts',value:rows.filter(hasTeacherAssignment).length,Icon:GraduationCap,color:'green'},
-    {label:'Classes assigned',value:rows.reduce((total,teacher)=>total+(teacher.classIds||[]).length,0),Icon:School,color:'purple'},
+    {label:'Classes assigned',value:rows.reduce((total,teacher)=>total+teacherClassIds(teacher).length,0),Icon:School,color:'purple'},
     {label:'Subjects assigned',value:rows.reduce((total,teacher)=>total+(teacher.subjectIds||[]).length,0),Icon:BookOpen,color:'orange'}
   ];
   const teacherRows=filteredRows.map(teacher=>{
-    const assignedClasses=(teacher.classIds||[]).map(id=>classes.find(classItem=>Number(classItem.id)===Number(id))?.name).filter(Boolean);
+    // Classes come from the explicit class list plus every class implied by an
+    // assigned subject (each subject belongs to exactly one class).
+    const assignedClassIds=teacherClassIds(teacher);
+    const assignedClasses=assignedClassIds.map(id=>classes.find(classItem=>Number(classItem.id)===Number(id))?.name).filter(Boolean);
     const assignedSubjects=(teacher.subjectIds||[]).map(id=>subjects.find(subject=>Number(subject.id)===Number(id))).filter(Boolean).map(subject=>subject.classNames?`${subject.name} - ${subject.classNames}`:subject.name);
     const assignmentTags=(items,label)=>items.length?<div className="teacher-assignment-tags">{items.slice(0,2).map(item=><span key={`${label}-${teacher.id}-${item}`}>{item}</span>)}{items.length>2&&<span className="teacher-more-tag">+{items.length-2}</span>}</div>:<span className="teacher-unassigned">No {label.toLowerCase()} assigned</span>;
     return [
@@ -1319,7 +1337,7 @@ function Teachers(){
       <PasswordInput label={editing?'New password (optional)':'Password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder={editing?'Leave blank to keep current password':'At least 12 characters'} required={!editing} minLength={12} maxLength={72}/>
       <label className="full-field">Address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
       <label className="full-field">Account status<select value={form.active?'active':'inactive'} onChange={e=>setForm({...form,active:e.target.value==='active'})}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
-      <div className="full-field teacher-assignment-picker"><strong>Assigned subjects</strong><p>Select the subjects this teacher can manage. Each subject shows the classes it is taught in.</p><div className="check-grid">{subjects.map(subject=><label key={subject.id}><input type="checkbox" checked={form.subjectIds.includes(Number(subject.id))} onChange={()=>toggle('subjectIds',Number(subject.id))}/>{subject.name}{subject.classNames?` - ${subject.classNames}`:''}</label>)}</div></div>
+      <div className="full-field teacher-assignment-picker"><strong>Assigned subjects</strong><p>Tick one or more classes, then tick the subjects this teacher teaches in each class. The teacher only sees those classes' students, attendance, tests, and results.</p><div className="assign-class-checks"><span>Classes</span><div className="check-grid">{classes.map(classItem=><label key={classItem.id}><input type="checkbox" checked={assignedClassIds.includes(Number(classItem.id))} onChange={()=>toggleAssignClass(Number(classItem.id))}/>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</label>)}</div></div>{orderedAssignedClassIds.length?orderedAssignedClassIds.map(classId=>{const classItem=classes.find(item=>Number(item.id)===classId);const classSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(classId));return <div className="subject-class-group" key={classId}><span className="subject-class-group-title">{classItem?.name||'Class'}{classItem?.section?` - ${classItem.section}`:''}</span>{classSubjects.length?<div className="check-grid">{classSubjects.map(subject=><label key={subject.id}><input type="checkbox" checked={form.subjectIds.includes(Number(subject.id))} onChange={()=>toggle('subjectIds',Number(subject.id))}/>{subject.name}</label>)}</div>:<p>No subjects added to this class yet. Add them from Classes first.</p>}</div>}):<p>Tick one or more classes above to show their subjects.</p>}{form.subjectIds.length>0?<p className="subject-selected-summary"><strong>{form.subjectIds.length}</strong> subject(s) selected: {selectedSubjectLabels.join(', ')}</p>:orderedAssignedClassIds.length>0?<p className="subject-selected-summary">No subjects ticked yet — a class alone does not give access; tick at least one subject.</p>:null}</div>
     </FormModal>}
     <section className="panel teacher-directory">
       <div className="teacher-directory-head"><div><span>Staff directory</span><h3>Teacher accounts</h3></div><span>{filteredRows.length} of {rows.length} teachers{loading?' · Updating':''}</span></div>
@@ -1695,7 +1713,9 @@ function TeacherResults({adminView=false}){
   const filteredStudents=data?.students.filter(student=>`${student.roll_number} ${student.name}`.toLowerCase().includes(search.trim().toLowerCase()))||[];
   const uploadableAssessments=adminView?assessments:assessments.filter(item=>Number(item.active_student_count)>Number(item.entered_result_count));
   const classOptions=[...new Map(uploadableAssessments.map(item=>[String(item.class_id),{id:item.class_id,name:item.class_name}])).values()];
-  const subjectOptions=[...new Map(uploadableAssessments.map(item=>[String(item.subject_id),{id:item.subject_id,name:item.subject_name}])).values()];
+  const subjectNameCounts={};
+  uploadableAssessments.forEach(item=>{subjectNameCounts[item.subject_name]=(subjectNameCounts[item.subject_name]||0)+1;});
+  const subjectOptions=[...new Map(uploadableAssessments.map(item=>[String(item.subject_id),{id:item.subject_id,name:subjectNameCounts[item.subject_name]>1?`${item.subject_name} — ${item.class_name}`:item.subject_name}])).values()];
   const filteredAssessments=uploadableAssessments.filter(item=>
     (!classFilter||String(item.class_id)===classFilter)&&
     (!subjectFilter||String(item.subject_id)===subjectFilter)
@@ -1770,7 +1790,9 @@ function TeacherMyResults({role='teacher'}){
     return ()=>{active=false;};
   },[assessmentId]);
   const classOptions=[...new Map(assessments.filter(item=>!subjectFilter||String(item.subject_id)===subjectFilter).map(item=>[String(item.class_id),{id:item.class_id,name:item.class_name}])).values()];
-  const subjectOptions=[...new Map(assessments.filter(item=>!classFilter||String(item.class_id)===classFilter).map(item=>[String(item.subject_id),{id:item.subject_id,name:item.subject_name}])).values()];
+  const subjectNameCounts={};
+  assessments.forEach(item=>{subjectNameCounts[item.subject_name]=(subjectNameCounts[item.subject_name]||0)+1;});
+  const subjectOptions=[...new Map(assessments.filter(item=>!classFilter||String(item.class_id)===classFilter).map(item=>[String(item.subject_id),{id:item.subject_id,name:subjectNameCounts[item.subject_name]>1?`${item.subject_name} — ${item.class_name}`:item.subject_name}])).values()];
   const filteredAssessments=assessments.filter(item=>
     (!classFilter||String(item.class_id)===classFilter)&&
     (!subjectFilter||String(item.subject_id)===subjectFilter)

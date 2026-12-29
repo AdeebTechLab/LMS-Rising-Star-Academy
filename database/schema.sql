@@ -43,7 +43,10 @@ CREATE TABLE subjects (
   code VARCHAR(30),
   maximum_marks DECIMAL(8,2) DEFAULT 100,
   active BOOLEAN NOT NULL DEFAULT TRUE,
-  UNIQUE KEY uq_subject_name_code (name, code)
+  class_id INT NULL,
+  UNIQUE KEY uq_subject_class_name (class_id, name),
+  KEY idx_subjects_class (class_id),
+  FOREIGN KEY (class_id) REFERENCES classes(id)
 );
 
 CREATE TABLE class_subjects (

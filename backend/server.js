@@ -10,6 +10,7 @@ const fs = require('fs');
 const db = require('./config/db');
 const { authenticate, authorize } = require('./middleware/auth');
 const { validReportDateRange, sendPdfReport, sendAssessmentResultsPdf } = require('./utils/report-pdf');
+const { migrateClassScopedSubjects } = require('./utils/subject-class-migration');
 
 const app = express();
 app.use(helmet({ crossOriginResourcePolicy: false }));
@@ -82,24 +83,29 @@ async function findStudentForUser(executor, userId) {
   return rows[0] || null;
 }
 
+// A subject now belongs to exactly one class (subjects.class_id), so a teacher
+// subject assignment is automatically class-specific: the teacher may only use
+// the (class, subject) pair whose class matches the subject's own class.
 async function teacherMayUseAssessment(executor, userId, classId, subjectId) {
   const [rows] = await executor.execute(`
     SELECT t.id
     FROM teachers t
     JOIN teacher_subject_assignments tsa ON tsa.teacher_id=t.id AND tsa.subject_id=?
-    JOIN class_subjects cs ON cs.class_id=? AND cs.subject_id=tsa.subject_id
+    JOIN subjects s ON s.id=tsa.subject_id AND s.class_id=?
     WHERE t.user_id=? AND t.active=TRUE
     LIMIT 1
   `, [subjectId, classId, userId]);
   return rows.length > 0;
 }
 
+// A teacher may use a class only when at least one of their assigned subjects
+// is taught in that class, so students of other classes stay invisible.
 async function teacherMayUseClass(executor, userId, classId) {
   const [rows] = await executor.execute(`
     SELECT t.id
     FROM teachers t
     JOIN teacher_subject_assignments tsa ON tsa.teacher_id=t.id
-    JOIN class_subjects cs ON cs.subject_id=tsa.subject_id AND cs.class_id=?
+    JOIN subjects s ON s.id=tsa.subject_id AND s.class_id=?
     WHERE t.user_id=? AND t.active=TRUE
     LIMIT 1
   `, [classId, userId]);
@@ -127,7 +133,7 @@ app.get('/api/auth/subjects', async (req, res, next) => {
     const classId = Number(req.query.classId);
     if (!Number.isInteger(classId) || classId <= 0) return res.status(400).json({ message: 'Select a valid class' });
     const [rows] = await db.execute(
-      'SELECT s.id,s.name FROM subjects s JOIN class_subjects cs ON cs.subject_id=s.id WHERE cs.class_id=? AND s.active=TRUE ORDER BY s.name',
+      'SELECT s.id,s.name FROM subjects s WHERE s.class_id=? AND s.active=TRUE ORDER BY s.name',
       [classId]
     );
     res.json(rows);
@@ -173,8 +179,8 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
     if (subjectIds.length) {
       if (classId === null) return res.status(400).json({ message: 'Select a class before assigning subjects' });
       const placeholders = subjectIds.map(() => '?').join(',');
-      const [availableSubjects] = await connection.execute(
-        `SELECT subject_id FROM class_subjects WHERE class_id=? AND subject_id IN (${placeholders})`,
+      const [availableSubjects]=await connection.execute(
+        `SELECT id FROM subjects WHERE class_id=? AND id IN (${placeholders})`,
         [classId, ...subjectIds]
       );
       if (availableSubjects.length !== subjectIds.length) return res.status(400).json({ message: 'Every selected subject must be assigned to the selected class' });
@@ -510,6 +516,25 @@ app.delete('/api/classes/:id', authenticate, authorize('admin'), async (req, res
       await connection.execute('DELETE FROM results WHERE assessment_id=?',[assessment.id]);
     }
     await connection.execute('DELETE FROM assessments WHERE class_id=?',[req.params.id]);
+    // Remove this class's subjects (and any legacy test still pointing at them)
+    // so teachers, students, and tests never keep a dangling class reference.
+    await connection.execute(`DELETE r FROM results r
+      JOIN assessments a ON a.id=r.assessment_id
+      JOIN subjects s ON s.id=a.subject_id
+      WHERE s.class_id=?`,[req.params.id]);
+    await connection.execute(`DELETE a FROM assessments a
+      JOIN subjects s ON s.id=a.subject_id
+      WHERE s.class_id=?`,[req.params.id]);
+    await connection.execute(`DELETE tsa FROM teacher_subject_assignments tsa
+      JOIN subjects s ON s.id=tsa.subject_id
+      WHERE s.class_id=?`,[req.params.id]);
+    await connection.execute(`DELETE ss FROM student_subjects ss
+      JOIN subjects s ON s.id=ss.subject_id
+      WHERE s.class_id=?`,[req.params.id]);
+    await connection.execute(`DELETE cs FROM class_subjects cs
+      JOIN subjects s ON s.id=cs.subject_id
+      WHERE s.class_id=?`,[req.params.id]);
+    await connection.execute('DELETE FROM subjects WHERE class_id=?',[req.params.id]);
     await connection.execute('DELETE FROM fee_structures WHERE class_id=?',[req.params.id]);
     await connection.execute('DELETE FROM classes WHERE id=?',[req.params.id]);
     await connection.commit();
@@ -584,7 +609,7 @@ app.post('/api/students', authenticate, authorize('admin'), async (req, res, nex
         return res.status(400).json({message:'Select a class before assigning subjects'});
       }
       const placeholders=subjectIds.map(()=>'?').join(',');
-      const [availableSubjects]=await connection.execute(`SELECT subject_id FROM class_subjects WHERE class_id=? AND subject_id IN (${placeholders})`,[s.class_id,...subjectIds]);
+      const [availableSubjects]=await connection.execute(`SELECT id FROM subjects WHERE class_id=? AND id IN (${placeholders})`,[s.class_id,...subjectIds]);
       if(availableSubjects.length!==subjectIds.length){
         await connection.rollback();
         return res.status(400).json({message:'Every selected subject must be assigned to the selected class'});
@@ -659,7 +684,7 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
         return res.status(400).json({message:'Select a class before assigning subjects'});
       }
       const placeholders=subjectIds.map(()=>'?').join(',');
-      const [availableSubjects]=await connection.execute(`SELECT subject_id FROM class_subjects WHERE class_id=? AND subject_id IN (${placeholders})`,[s.class_id,...subjectIds]);
+      const [availableSubjects]=await connection.execute(`SELECT id FROM subjects WHERE class_id=? AND id IN (${placeholders})`,[s.class_id,...subjectIds]);
       if(availableSubjects.length!==subjectIds.length){
         await connection.rollback();
         return res.status(400).json({message:'Every selected subject must be assigned to the selected class'});
@@ -755,16 +780,14 @@ app.post('/api/students/:id/account', authenticate, authorize('admin'), async (r
 
 app.get('/api/subjects', authenticate, authorize('admin','teacher'), async (req,res,next)=>{
   try {
-    const [rows]=await db.execute(`SELECT s.id,s.name,s.code,s.maximum_marks,
-      GROUP_CONCAT(c.id ORDER BY c.id) AS class_ids,
-      GROUP_CONCAT(CONCAT(c.name, IF(c.section IS NULL OR c.section='', '', CONCAT(' - ', c.section))) ORDER BY c.name SEPARATOR ', ') AS class_names
+    const [rows]=await db.execute(`SELECT s.id,s.name,s.code,s.maximum_marks,s.class_id,
+      c.id AS linked_class_id,
+      CONCAT(c.name, IF(c.section IS NULL OR c.section='', '', CONCAT(' - ', c.section))) AS class_names
       FROM subjects s
-      LEFT JOIN class_subjects cs ON cs.subject_id=s.id
-      LEFT JOIN classes c ON c.id=cs.class_id AND c.active=TRUE
-      WHERE s.active=TRUE
-      GROUP BY s.id,s.name,s.code,s.maximum_marks
+      LEFT JOIN classes c ON c.id=s.class_id AND c.active=TRUE
+      WHERE s.active=TRUE AND s.class_id IS NOT NULL
       ORDER BY s.name`);
-    res.json(rows.map(row=>({...row,classIds:row.class_ids?row.class_ids.split(',').map(Number):[],classNames:row.class_names||''})));
+    res.json(rows.map(row=>({...row,classIds:row.linked_class_id?[Number(row.linked_class_id)]:[],classNames:row.class_names||''})));
   } catch(error){next(error);}
 });
 app.post('/api/subjects', authenticate, authorize('admin'), async (req,res,next)=>{
@@ -784,10 +807,25 @@ app.post('/api/subjects', authenticate, authorize('admin'), async (req,res,next)
       await connection.rollback();
       return res.status(400).json({message:'One or more selected classes are unavailable'});
     }
-    const [subject]=await connection.execute('INSERT INTO subjects(name,code,maximum_marks) VALUES (?,NULL,100)',[name]);
-    for(const classId of classIds) await connection.execute('INSERT INTO class_subjects(class_id,subject_id) VALUES (?,?)',[classId,subject.insertId]);
+    // Every subject belongs to a single class: one subject row per class even
+    // when several classes share the same subject name.
+    const createdIds=[];
+    for(const classId of classIds){
+      const [existing]=await connection.execute(
+        'SELECT id FROM subjects WHERE class_id=? AND LOWER(TRIM(name))=LOWER(TRIM(?)) LIMIT 1',
+        [classId,name]
+      );
+      if(existing.length) continue;
+      const [subject]=await connection.execute('INSERT INTO subjects(name,code,maximum_marks,class_id) VALUES (?,NULL,100,?)',[name,classId]);
+      await connection.execute('INSERT IGNORE INTO class_subjects(class_id,subject_id) VALUES (?,?)',[classId,subject.insertId]);
+      createdIds.push(subject.insertId);
+    }
+    if(!createdIds.length){
+      await connection.rollback();
+      return res.status(409).json({message:'A subject with this name already exists in the selected class'});
+    }
     await connection.commit();
-    res.status(201).json({id:subject.insertId,name,classIds});
+    res.status(201).json({id:createdIds[0],name,classIds});
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 app.put('/api/subjects/:id', authenticate, authorize('admin'), async (req,res,next)=>{
@@ -797,24 +835,40 @@ app.put('/api/subjects/:id', authenticate, authorize('admin'), async (req,res,ne
   if(!Array.isArray(requestedClassIds)||!requestedClassIds.length) return res.status(400).json({message:'Select at least one class'});
   const classIds=[...new Set(requestedClassIds.map(Number))];
   if(classIds.length>100||classIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid classes'});
+  if(classIds.length!==1) return res.status(400).json({message:'Each subject belongs to exactly one class. Remove the subject from this class instead of moving it.'});
 
   const connection=await db.getConnection();
   try {
     await connection.beginTransaction();
-    const [existing]=await connection.execute('SELECT id FROM subjects WHERE id=? AND active=TRUE FOR UPDATE',[req.params.id]);
+    const [existing]=await connection.execute('SELECT id,class_id FROM subjects WHERE id=? AND active=TRUE FOR UPDATE',[req.params.id]);
     if(!existing.length){
       await connection.rollback();
       return res.status(404).json({message:'Active subject not found'});
     }
-    const placeholders=classIds.map(()=>'?').join(',');
-    const [classes]=await connection.execute(`SELECT id FROM classes WHERE active=TRUE AND id IN (${placeholders})`,classIds);
-    if(classes.length!==classIds.length){
+    const currentClassId=existing[0].class_id?Number(existing[0].class_id):null;
+    if(currentClassId!==null&&currentClassId!==classIds[0]){
+      await connection.rollback();
+      return res.status(400).json({message:`"${name}" already belongs to another class. Each class keeps its own subject.`});
+    }
+    const [classes]=await connection.execute('SELECT id FROM classes WHERE active=TRUE AND id=?',[classIds[0]]);
+    if(!classes.length){
       await connection.rollback();
       return res.status(400).json({message:'One or more selected classes are unavailable'});
     }
-    await connection.execute('UPDATE subjects SET name=? WHERE id=?',[name,req.params.id]);
-    await connection.execute('DELETE FROM class_subjects WHERE subject_id=?',[req.params.id]);
-    for(const classId of classIds) await connection.execute('INSERT INTO class_subjects(class_id,subject_id) VALUES (?,?)',[classId,req.params.id]);
+    const [duplicate]=await connection.execute(
+      'SELECT id FROM subjects WHERE class_id=? AND id<>? AND LOWER(TRIM(name))=LOWER(TRIM(?)) LIMIT 1',
+      [classIds[0],req.params.id,name]
+    );
+    if(duplicate.length){
+      await connection.rollback();
+      return res.status(409).json({message:'A subject with this name already exists in this class'});
+    }
+    if(currentClassId===null){
+      await connection.execute('UPDATE subjects SET name=?,class_id=? WHERE id=?',[name,classIds[0],req.params.id]);
+      await connection.execute('INSERT IGNORE INTO class_subjects(class_id,subject_id) VALUES (?,?)',[classIds[0],req.params.id]);
+    }else{
+      await connection.execute('UPDATE subjects SET name=? WHERE id=?',[name,req.params.id]);
+    }
     await connection.commit();
     res.json({message:'Subject updated'});
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
@@ -856,23 +910,27 @@ app.get('/api/teacher/assignments', authenticate, authorize('teacher'), async (r
     const [classes]=await db.execute(`SELECT DISTINCT c.id,c.name,c.section,
       (SELECT COUNT(*) FROM students s WHERE s.class_id=c.id AND s.status='active') student_count
       FROM teacher_subject_assignments tsa
-      JOIN class_subjects cs ON cs.subject_id=tsa.subject_id
-      JOIN classes c ON c.id=cs.class_id
+      JOIN subjects s ON s.id=tsa.subject_id
+      JOIN classes c ON c.id=s.class_id
       WHERE tsa.teacher_id=? AND c.active=TRUE
       ORDER BY
         CASE WHEN LOWER(c.name) LIKE '%year%' THEN 1 ELSE 0 END,
         CAST(c.name AS UNSIGNED),
         c.name`,[teacherId]);
-    const [subjects]=await db.execute(`SELECT s.id,s.name,
-      GROUP_CONCAT(c.id ORDER BY c.id) AS class_ids
+    const [subjects]=await db.execute(`SELECT s.id,s.name,s.class_id,
+      c.name class_name,c.section class_section
       FROM teacher_subject_assignments tsa
       JOIN subjects s ON s.id=tsa.subject_id
-      LEFT JOIN class_subjects cs ON cs.subject_id=s.id
-      LEFT JOIN classes c ON c.id=cs.class_id AND c.active=TRUE
-      WHERE tsa.teacher_id=? AND s.active=TRUE GROUP BY s.id,s.name ORDER BY s.name`,[teacherId]);
+      LEFT JOIN classes c ON c.id=s.class_id
+      WHERE tsa.teacher_id=? AND s.active=TRUE
+      ORDER BY s.name`,[teacherId]);
     res.json({
       classes,
-      subjects:subjects.map(subject=>({...subject,classIds:subject.class_ids?subject.class_ids.split(',').map(Number):[]}))
+      subjects:subjects.map(subject=>({
+        ...subject,
+        classIds:subject.class_id?[Number(subject.class_id)]:[],
+        classNames:subject.class_name?`${subject.class_name}${subject.class_section?` - ${subject.class_section}`:''}`:''
+      }))
     });
   } catch(error){next(error);}
 });
@@ -928,6 +986,10 @@ app.post('/api/teachers', authenticate, authorize('admin'), async (req,res,next)
   const email=typeof t.email==='string'?t.email.trim().toLowerCase():'';
   if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
   if(!isValidAccountPassword(t.password)) return res.status(400).json({message:'Teacher password must be at least 12 characters and no more than 72 bytes'});
+  const classIds=[...new Set((Array.isArray(t.classIds)?t.classIds:[]).map(Number))];
+  const subjectIds=[...new Set((Array.isArray(t.subjectIds)?t.subjectIds:[]).map(Number))];
+  if(classIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid classes'});
+  if(subjectIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid subjects'});
   const connection=await db.getConnection();
   try {
     await connection.beginTransaction();
@@ -938,12 +1000,30 @@ app.post('/api/teachers', authenticate, authorize('admin'), async (req,res,next)
       await connection.rollback();
       return res.status(409).json({message:'This email is already used by another account'});
     }
+    if(classIds.length){
+      const placeholders=classIds.map(()=>'?').join(',');
+      const [classes]=await connection.execute(`SELECT id FROM classes WHERE id IN (${placeholders})`,classIds);
+      if(classes.length!==classIds.length){
+        await connection.rollback();
+        return res.status(400).json({message:'One or more selected classes are unavailable'});
+      }
+    }
+    if(subjectIds.length){
+      const placeholders=subjectIds.map(()=>'?').join(',');
+      const [subjects]=await connection.execute(`SELECT id FROM subjects WHERE id IN (${placeholders})`,subjectIds);
+      if(subjects.length!==subjectIds.length){
+        await connection.rollback();
+        return res.status(400).json({message:'One or more selected subjects are unavailable'});
+      }
+    }
     const hash=await bcrypt.hash(t.password,12);
     const username=await uniqueAccountUsername(connection,email);
     const [u]=await connection.execute('INSERT INTO users(role_id,username,password_hash,full_name,email,phone) VALUES (?,?,?,?,?,?)',[role[0].id,username,hash,t.name,email,t.phone]);
     const [teacher]=await connection.execute('INSERT INTO teachers(user_id,name,father_name,phone,email,address) VALUES (?,?,?,?,?,?)',[u.insertId,t.name,t.father_name,t.phone,email,t.address]);
-    for(const classId of t.classIds||[]) await connection.execute('INSERT IGNORE INTO teacher_class_assignments VALUES (?,?)',[teacher.insertId,classId]);
-    for(const subjectId of t.subjectIds||[]) await connection.execute('INSERT IGNORE INTO teacher_subject_assignments VALUES (?,?)',[teacher.insertId,subjectId]);
+    for(const classId of classIds) await connection.execute('INSERT IGNORE INTO teacher_class_assignments VALUES (?,?)',[teacher.insertId,classId]);
+    // Each subject belongs to one class, so every subject assignment is a
+    // class-specific + subject-specific teaching assignment.
+    for(const subjectId of subjectIds) await connection.execute('INSERT IGNORE INTO teacher_subject_assignments VALUES (?,?)',[teacher.insertId,subjectId]);
     await connection.commit(); res.status(201).json({id:teacher.insertId,message:'Teacher created'});
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
@@ -952,11 +1032,34 @@ app.put('/api/teachers/:id', authenticate, authorize('admin'), async (req,res,ne
   const email=typeof t.email==='string'?t.email.trim().toLowerCase():'';
   if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
   if(t.password&&!isValidAccountPassword(t.password)) return res.status(400).json({message:'New password must be at least 12 characters and no more than 72 bytes'});
+  const classIds=[...new Set((Array.isArray(t.classIds)?t.classIds:[]).map(Number))];
+  const subjectIds=[...new Set((Array.isArray(t.subjectIds)?t.subjectIds:[]).map(Number))];
+  if(classIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid classes'});
+  if(subjectIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid subjects'});
   const connection=await db.getConnection();
   try {
     await connection.beginTransaction();
     const [teachers]=await connection.execute('SELECT user_id FROM teachers WHERE id=?',[req.params.id]);
-    if(!teachers.length) return res.status(404).json({message:'Teacher not found'});
+    if(!teachers.length){
+      await connection.rollback();
+      return res.status(404).json({message:'Teacher not found'});
+    }
+    if(classIds.length){
+      const placeholders=classIds.map(()=>'?').join(',');
+      const [classes]=await connection.execute(`SELECT id FROM classes WHERE id IN (${placeholders})`,classIds);
+      if(classes.length!==classIds.length){
+        await connection.rollback();
+        return res.status(400).json({message:'One or more selected classes are unavailable'});
+      }
+    }
+    if(subjectIds.length){
+      const placeholders=subjectIds.map(()=>'?').join(',');
+      const [subjects]=await connection.execute(`SELECT id FROM subjects WHERE id IN (${placeholders})`,subjectIds);
+      if(subjects.length!==subjectIds.length){
+        await connection.rollback();
+        return res.status(400).json({message:'One or more selected subjects are unavailable'});
+      }
+    }
     const [existingEmails]=await connection.execute('SELECT id FROM users WHERE LOWER(email)=? AND id<>? LIMIT 1',[email,teachers[0].user_id||0]);
     if(existingEmails.length){
       await connection.rollback();
@@ -972,8 +1075,10 @@ app.put('/api/teachers/:id', authenticate, authorize('admin'), async (req,res,ne
     }
     await connection.execute('DELETE FROM teacher_class_assignments WHERE teacher_id=?',[req.params.id]);
     await connection.execute('DELETE FROM teacher_subject_assignments WHERE teacher_id=?',[req.params.id]);
-    for(const classId of t.classIds||[]) await connection.execute('INSERT IGNORE INTO teacher_class_assignments VALUES (?,?)',[req.params.id,classId]);
-    for(const subjectId of t.subjectIds||[]) await connection.execute('INSERT IGNORE INTO teacher_subject_assignments VALUES (?,?)',[req.params.id,subjectId]);
+    for(const classId of classIds) await connection.execute('INSERT IGNORE INTO teacher_class_assignments VALUES (?,?)',[req.params.id,classId]);
+    // Each subject belongs to one class, so every subject assignment is a
+    // class-specific + subject-specific teaching assignment.
+    for(const subjectId of subjectIds) await connection.execute('INSERT IGNORE INTO teacher_subject_assignments VALUES (?,?)',[req.params.id,subjectId]);
     await connection.commit();
     res.json({message:'Teacher updated'});
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
@@ -1051,7 +1156,7 @@ app.get('/api/assessments', authenticate, authorize('admin','teacher'), async (r
     const teacherFilter=req.user.role==='teacher'?`WHERE EXISTS (
       SELECT 1 FROM teachers t
       JOIN teacher_subject_assignments tsa ON tsa.teacher_id=t.id AND tsa.subject_id=a.subject_id
-      JOIN class_subjects cs ON cs.class_id=a.class_id AND cs.subject_id=tsa.subject_id
+      JOIN subjects s ON s.id=a.subject_id AND s.class_id=a.class_id
       WHERE t.user_id=? AND t.active=TRUE
     )`:'';
     const params=req.user.role==='teacher'?[req.user.id]:[];
@@ -1077,8 +1182,9 @@ app.post('/api/assessments', authenticate, authorize('admin','teacher'), async (
       return res.status(403).json({message:'You can only create tests for your assigned classes and subjects'});
     }
     const [classes]=await db.execute('SELECT id FROM classes WHERE id=? AND active=TRUE',[classId]);
-    const [subjects]=await db.execute('SELECT id FROM subjects WHERE id=? AND active=TRUE',[subjectId]);
-    if(!classes.length||!subjects.length) return res.status(400).json({message:'Selected class or subject is unavailable'});
+    if(!classes.length) return res.status(400).json({message:'Selected class is unavailable'});
+    const [subjects]=await db.execute('SELECT id FROM subjects WHERE id=? AND class_id=? AND active=TRUE',[subjectId,classId]);
+    if(!subjects.length) return res.status(400).json({message:'Selected subject is not taught in the selected class'});
     const status=['draft','published'].includes(req.body.status)?req.body.status:'draft';
     const [r]=await db.execute('INSERT INTO assessments(name,class_id,subject_id,total_marks,examination_date,status,created_by) VALUES (?,?,?,?,?,?,?)',[name,classId,subjectId,totalMarks,req.body.examination_date||null,status,req.user.id]);
     res.status(201).json({id:r.insertId,message:'Assessment created'});
@@ -1100,6 +1206,11 @@ app.put('/api/assessments/:id', authenticate, authorize('admin','teacher'), asyn
     if(req.user.role==='teacher'&&!await teacherMayUseAssessment(connection,req.user.id,classId,subjectId)){
       await connection.rollback();
       return res.status(403).json({message:'You can only edit tests for your assigned classes and subjects'});
+    }
+    const [subjects]=await connection.execute('SELECT id FROM subjects WHERE id=? AND class_id=? AND active=TRUE',[subjectId,classId]);
+    if(!subjects.length){
+      await connection.rollback();
+      return res.status(400).json({message:'Selected subject is not taught in the selected class'});
     }
     const [existing]=await connection.execute('SELECT id FROM assessments WHERE id=?',[assessmentId]);
     if(!existing.length){
@@ -1176,7 +1287,7 @@ app.get('/api/results/:assessmentId/pdf', authenticate, authorize('admin','teach
       FROM results r
       JOIN teachers t ON t.user_id=r.uploaded_by
       JOIN teacher_subject_assignments tsa ON tsa.teacher_id=t.id AND tsa.subject_id=?
-      JOIN class_subjects cs ON cs.class_id=? AND cs.subject_id=tsa.subject_id
+      JOIN subjects s ON s.id=tsa.subject_id AND s.class_id=?
       WHERE r.assessment_id=?
       GROUP BY t.id,t.name,t.phone,t.email
       ORDER BY latest_upload DESC,t.id
@@ -1274,8 +1385,8 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
       if(!Number.isInteger(id)||id<=0) return res.status(400).json({message:'Select a class'});
       const [classes]=await db.execute('SELECT name,section FROM classes WHERE id=? AND active=TRUE',[id]);
       if(!classes.length) return res.status(404).json({message:'Class not found'});
-      const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s JOIN class_subjects cs ON cs.subject_id=s.id
-        WHERE cs.class_id=? AND s.active=TRUE AND s.id IN (${requestedSubjectIds.map(()=>'?').join(',')}) ORDER BY s.name`,[id,...requestedSubjectIds]);
+      const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s
+        WHERE s.class_id=? AND s.active=TRUE AND s.id IN (${requestedSubjectIds.map(()=>'?').join(',')}) ORDER BY s.name`,[id,...requestedSubjectIds]);
       if(subjects.length!==requestedSubjectIds.length) return res.status(400).json({message:'Select subjects assigned to the selected class'});
       const [records]=await db.execute(`SELECT s.roll_number,s.name,COUNT(a.id) marked_days,
         COALESCE(SUM(a.status='present'),0) present_count,
@@ -1295,8 +1406,8 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
       const [students]=await db.execute(`SELECT s.name,s.roll_number,s.class_id,c.name class_name FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE s.id=?`,[id]);
       if(!students.length) return res.status(404).json({message:'Student not found'});
       if(!students[0].class_id) return res.status(400).json({message:'The student is not assigned to a class'});
-      const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s JOIN class_subjects cs ON cs.subject_id=s.id
-        WHERE cs.class_id=? AND s.active=TRUE AND s.id IN (${requestedSubjectIds.map(()=>'?').join(',')}) ORDER BY s.name`,[students[0].class_id,...requestedSubjectIds]);
+      const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s
+        WHERE s.class_id=? AND s.active=TRUE AND s.id IN (${requestedSubjectIds.map(()=>'?').join(',')}) ORDER BY s.name`,[students[0].class_id,...requestedSubjectIds]);
       if(subjects.length!==requestedSubjectIds.length) return res.status(400).json({message:"Select subjects assigned to the student's class"});
       const [records]=await db.execute(`SELECT DATE_FORMAT(attendance_date,'%Y-%m-%d') attendance_date,status FROM attendance WHERE student_id=? ORDER BY attendance_date`,[id]);
       title='Student Attendance Report';
@@ -1314,8 +1425,8 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
       const [classes]=await db.execute('SELECT name,section FROM classes WHERE id=? AND active=TRUE',[classNumber]);
       if(!classes.length) return res.status(404).json({message:'Class not found'});
       if(subjectNumber){
-        const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s JOIN class_subjects cs ON cs.subject_id=s.id
-          WHERE cs.class_id=? AND s.id=? AND s.active=TRUE`,[classNumber,subjectNumber]);
+        const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s
+          WHERE s.class_id=? AND s.id=? AND s.active=TRUE`,[classNumber,subjectNumber]);
         if(!subjects.length) return res.status(400).json({message:'Select a subject assigned to the selected class'});
         selectedSubjectName=subjects[0].name;
       }
@@ -1507,7 +1618,8 @@ async function migrateStudentUserAccount() {
   await db.execute("INSERT IGNORE INTO roles(name) VALUES ('admin'), ('teacher'), ('student')");
 }
 
-Promise.all([migrateClassConstraints(),migrateStudentSubjects(),migrateAttendanceMarkedAt(),migrateStudentUserAccount()]).then(()=>{
+Promise.all([migrateClassConstraints(),migrateStudentSubjects(),migrateAttendanceMarkedAt(),migrateStudentUserAccount()]).then(async()=>{
+  await migrateClassScopedSubjects(db);
   app.listen(port,()=>console.log(`LMS Rising Star Academy API listening on port ${port}`));
 }).catch(error=>{
   console.error('Database migration failed:',error);

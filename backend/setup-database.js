@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
 const bcrypt = require('bcryptjs');
+const { migrateClassScopedSubjects } = require('./utils/subject-class-migration');
 
 async function main() {
   const connection = await mysql.createConnection({
@@ -51,6 +52,9 @@ async function main() {
 
   await connection.query("INSERT IGNORE INTO roles(name) VALUES ('admin'), ('teacher'), ('student')");
   await connection.query("INSERT IGNORE INTO academic_sessions(name, is_current) VALUES ('2026-2027', TRUE)");
+
+  // Split shared subjects into one subject row per class (idempotent).
+  await migrateClassScopedSubjects(connection);
 
   const [roleRows] = await connection.query("SELECT id, name FROM roles");
   const adminRole = roleRows.find(role => role.name === 'admin')?.id;
