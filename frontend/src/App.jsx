@@ -883,9 +883,8 @@ function Students(){
     const studentSubjects=subjects.filter(subject=>(student.subject_ids||[]).map(Number).includes(Number(subject.id)));
     return [
       <div className="student-name-cell" key={`name-${student.id}`}><span>{student.name?.charAt(0)?.toUpperCase()||'S'}</span><div><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · Portal {student.account_email?'on':'off'}</small></div></div>,
-      <div className="student-guardian-cell" key={`guardian-${student.id}`}><strong>{student.father_name||'—'}</strong><small>Guardian</small></div>,
       <span className="student-class-tag" key={`class-${student.id}`}>{student.class_name||'Not assigned'}</span>,
-      studentSubjects.length?<div className="student-subject-tags" key={`subjects-${student.id}`}>{studentSubjects.map(subject=><span key={subject.id}>{subject.name}</span>)}</div>:<span className="student-subjects-empty" key={`subjects-${student.id}`}>No subjects selected</span>,
+      studentSubjects.length?<div className="student-subject-tags" key={`subjects-${student.id}`}>{studentSubjects.slice(0,2).map(subject=><span key={subject.id}>{subject.name}</span>)}{studentSubjects.length>2&&<span className="student-subjects-more" title={studentSubjects.slice(2).map(subject=>subject.name).join(', ')}>+{studentSubjects.length-2}</span>}</div>:<span className="student-subjects-empty" key={`subjects-${student.id}`}>No subjects selected</span>,
       <div className="student-contact-cell" key={`contact-${student.id}`}><span><small>Guardian</small>{student.guardian_phone||'—'}</span><span><small>Student</small>{student.student_phone||'—'}</span></div>,
       <span className={`student-status ${hasAssignment?'active':'deactivated'}`} key={`status-${student.id}`}>{statusLabel}</span>,
       <div className="action-buttons student-actions" key={`actions-${student.id}`}>
@@ -1011,7 +1010,7 @@ function Students(){
     </FormModal>}
     <section className="panel student-directory">
       <div className="student-directory-head"><div><span>Student directory</span><h3>Enrolled students</h3></div><span>{rows.length} record{rows.length===1?'':'s'}{loading?' · Updating':''}</span></div>
-      {loading&&!rows.length?<div className="student-empty">Loading student records...</div>:error&&!rows.length?<div className="student-empty">Student records could not be loaded.</div>:!rows.length?<div className="student-empty">No students match the current filters. Adjust the search or register a student.</div>:<Table headers={['Student','Guardian','Class','Subjects','Contact numbers','Status','Actions']} rows={studentRows}/>}
+      {loading&&!rows.length?<div className="student-empty">Loading student records...</div>:error&&!rows.length?<div className="student-empty">Student records could not be loaded.</div>:!rows.length?<div className="student-empty">No students match the current filters. Adjust the search or register a student.</div>:<Table headers={['Student','Class','Subjects','Contact numbers','Status','Actions']} rows={studentRows}/>}
     </section>
   </>;
 }
