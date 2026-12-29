@@ -2007,29 +2007,6 @@ function Profile({user,onUserUpdated}){
         <div className="profile-details-grid">
           {details.map(([label,value])=><div key={label} className={`profile-detail-item${label==='Address'?' profile-address':''}`}><span>{label}</span><strong>{value||'—'}</strong></div>)}
         </div>
-        {isTeacher&&<div className="profile-assignment-section">
-          <div className="profile-section-heading">
-            <div><h3>Assigned subjects and classes</h3><p>Subjects and classes assigned to your account</p></div>
-            <span className="profile-assignment-count">{assignments.subjects.length} {assignments.subjects.length===1?'subject':'subjects'}</span>
-          </div>
-          {!assignments.subjects.length?<p>No subjects or classes are assigned.</p>:assignments.subjects.map(subject=>{
-            const classNames=assignments.classes
-              .filter(classItem=>(subject.classIds||[]).some(classId=>Number(classId)===Number(classItem.id)))
-              .map(classItem=>`${classItem.name}${classItem.section?` - ${classItem.section}`:''}`);
-            return <div className="profile-assignment-card" key={subject.id}>
-              <div className="profile-assignment-summary">
-                <div className="profile-subject-icon"><BookOpen size={18}/></div>
-                <div className="profile-assignment-main"><span>Subject</span><strong>{subject.name}</strong></div>
-              </div>
-              <div className="profile-assignment-classes">
-                <span className="profile-assignment-class-label">Class</span>
-                <div className="profile-class-tags">
-                  {classNames.length?classNames.map(className=><span className="profile-class-tag" key={className}><School size={13}/>{className}</span>):<span className="profile-no-classes">No active classes</span>}
-                </div>
-              </div>
-            </div>;
-          })}
-        </div>}
       </section>}
     {editing&&<FormModal title="Edit My Profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
       {formError&&<div className="alert error full-field">{formError}</div>}
