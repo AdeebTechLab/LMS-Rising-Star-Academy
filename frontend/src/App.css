@@ -180,7 +180,11 @@
 .class-subject-rename input{flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:7px;font:inherit;font-size:13px;background:#fff}
 .class-subject-rename input:focus{outline:0;border-color:#7892e8;box-shadow:0 0 0 3px #edf2ff}
 .class-subject-rename .table-action{height:36px}
-.class-subject-tags{display:flex;flex-wrap:wrap;gap:4px;max-width:240px}
+.class-list-panel .table-wrap table{table-layout:fixed}
+.class-list-panel .table-wrap th:nth-child(1),.class-list-panel .table-wrap td:nth-child(1){width:18%}
+.class-list-panel .table-wrap th:nth-child(2),.class-list-panel .table-wrap td:nth-child(2){width:15%}
+.class-list-panel .table-wrap th:nth-child(4),.class-list-panel .table-wrap td:nth-child(4){width:190px}
+.class-subject-tags{display:flex;width:100%;min-width:0;flex-wrap:wrap;align-content:flex-start;gap:6px;max-width:none}
 .class-subject-tags span{display:inline-flex;padding:4px 7px;border-radius:6px;background:var(--blue-soft);color:var(--blue);font-size:10px;font-weight:700}
 .class-subject-tags .class-muted{background:transparent;padding:0;font-weight:600}
 @media(max-width:1000px){.class-wizard-form{grid-template-columns:1fr}.class-subject-checks{grid-template-columns:repeat(2,minmax(0,1fr))}}
