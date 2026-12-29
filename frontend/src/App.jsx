@@ -598,17 +598,13 @@ function Table({headers,rows,actions}) {
   return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}{actions&&<th>Actions</th>}</tr></thead><tbody>{rows.length ? rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}{actions&&<td>{actions(row,i)}</td>}</tr>) : <tr><td className="empty" colSpan={headers.length+(actions?1:0)}>No records found</td></tr>}</tbody></table></div>;
 }
 
-function ProfileInformationTable({label,rows}){
-  return <div className="profile-information-wrap" role="table" aria-label={label}>
-    <div className="profile-information-row profile-information-heading" role="row">
-      <div aria-hidden="true"/>
-      <div role="columnheader">Details</div>
-    </div>
-    {rows.map(([field,value])=><div className="profile-information-row" role="row" key={field}>
-      <div className="profile-information-label" role="rowheader">{field}</div>
-      <div className={`profile-information-value${field.toLowerCase().includes('name')?' profile-information-name':''}`} role="cell">{value||'—'}</div>
+function ProfileInformationGrid({rows}){
+  return <dl className="profile-information-grid">
+    {rows.map(([field,value])=><div className={`profile-information-item${field.toLowerCase().includes('name')?' profile-information-name':''}`} key={field}>
+      <dt>{field}</dt>
+      <dd>{value||'—'}</dd>
     </div>)}
-  </div>;
+  </dl>;
 }
 
 function FormModal({title,children,onClose,onSubmit,footer,submitLabel}) {
@@ -2019,7 +2015,7 @@ function Profile({user,onUserUpdated}){
         <div className="profile-section-heading">
           <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
         </div>
-        <ProfileInformationTable label="Profile information" rows={details}/>
+        <ProfileInformationGrid rows={details}/>
       </section>}
     {editing&&<FormModal title="Edit My Profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
       {formError&&<div className="alert error full-field">{formError}</div>}
@@ -2385,7 +2381,7 @@ function StudentProfile({user,onUserUpdated}){
       <div className="profile-section-heading">
         <div><h3>Personal information</h3><p>Complete student profile and academic details</p></div>
       </div>
-      <ProfileInformationTable label="Student personal information" rows={personalDetails}/>
+      <ProfileInformationGrid rows={personalDetails}/>
     </section>
     <AccountSecurity email={profile?.email} onAccountUpdated={email=>{
       setProfile(current=>({...current,email}));
