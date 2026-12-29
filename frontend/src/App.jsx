@@ -601,7 +601,7 @@ function Table({headers,rows,actions}) {
 function ProfileInformationTable({label,rows}){
   return <div className="profile-information-wrap" role="table" aria-label={label}>
     <div className="profile-information-row profile-information-heading" role="row">
-      <div role="columnheader">Information</div>
+      <div aria-hidden="true"/>
       <div role="columnheader">Details</div>
     </div>
     {rows.map(([field,value])=><div className="profile-information-row" role="row" key={field}>
