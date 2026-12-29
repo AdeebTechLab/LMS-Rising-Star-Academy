@@ -399,7 +399,7 @@
 .profile-section-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 14px}
 .profile-section-heading h3{margin:0 0 4px;color:var(--navy);font-size:15px}
 .profile-details-card .profile-information-wrap{display:block;width:100%;max-width:none;box-sizing:border-box;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:#fff}
-.profile-information-row{display:grid;width:100%;grid-template-columns:minmax(0,30%) minmax(0,1fr);box-sizing:border-box;border-bottom:1px solid #e8edf5}
+.profile-information-row{display:grid;width:100%;grid-template-columns:minmax(220px,30%) minmax(0,1fr);box-sizing:border-box;border-bottom:1px solid #e8edf5}
 .profile-information-row:last-child{border-bottom:0}
 .profile-information-row>div{min-width:0;padding:14px 18px;box-sizing:border-box;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.55}
 .profile-information-heading{background:#f3f6fc;color:#667085;font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase}
@@ -433,7 +433,7 @@
 .report-subject-checks small{margin-top:9px}
 @media(max-width:600px){
   .profile-details-card{padding:16px}
-  .profile-information-row{grid-template-columns:minmax(0,38%) minmax(0,1fr)}
+  .profile-information-row{grid-template-columns:minmax(125px,38%) minmax(0,1fr)}
   .profile-information-row>div{padding:12px}
   .profile-card.profile-details-card>.profile-security-content{align-items:flex-start;flex-direction:column}
   .profile-hero{gap:13px;padding:17px;margin-bottom:20px}
