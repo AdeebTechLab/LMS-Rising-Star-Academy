@@ -30,12 +30,14 @@ async function logActivity(userId, action, details) {
   await db.execute('INSERT INTO activity_logs(user_id, action, details) VALUES (?, ?, ?)', [userId, action, details]);
 }
 
+// No password policy: any non-empty password is accepted (bcrypt itself only
+// hashes the first 72 bytes, so longer input is silently truncated).
 function isValidAccountPassword(password) {
-  return typeof password==='string'&&password.length>=12&&Buffer.byteLength(password,'utf8')<=72;
+  return typeof password==='string'&&password.length>0;
 }
 
 function isValidPasswordChange(password) {
-  return typeof password==='string'&&password.length>0&&Buffer.byteLength(password,'utf8')<=72;
+  return typeof password==='string'&&password.length>0;
 }
 
 function isValidEmail(email) {
@@ -161,7 +163,7 @@ app.post('/api/auth/register', registrationLimiter, async (req, res, next) => {
 
   if (!name) return res.status(400).json({ message: 'Name is required and must be 150 characters or fewer' });
   if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address' });
-  if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) return res.status(400).json({ message: 'Password must be at least 8 characters and no more than 72 bytes' });
+  if (!password) return res.status(400).json({ message: 'Password is required' });
   if (classId !== null && (!Number.isInteger(classId) || classId <= 0)) return res.status(400).json({ message: 'Select a valid class' });
   if (subjectIds.some(id => !Number.isInteger(id) || id <= 0)) return res.status(400).json({ message: 'Select valid subjects' });
 
@@ -248,7 +250,7 @@ app.post('/api/auth/change-password', authenticate, async (req, res, next) => {
     const body = req.body || {};
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
-    if (!newPassword || Buffer.byteLength(newPassword, 'utf8') > 72) return res.status(400).json({ message: 'New password is required and must be no more than 72 bytes' });
+    if (!newPassword) return res.status(400).json({ message: 'New password is required' });
     const [rows] = await db.execute('SELECT password_hash FROM users WHERE id=?', [req.user.id]);
     if (!rows.length || !(await bcrypt.compare(currentPassword, rows[0].password_hash))) return res.status(400).json({ message: 'Current password is incorrect' });
     await db.execute('UPDATE users SET password_hash=? WHERE id=?', [await bcrypt.hash(newPassword, 12), req.user.id]);
@@ -261,7 +263,7 @@ app.put('/api/auth/account', authenticate, authorize('teacher','student'), async
   const email=typeof body.email==='string'?body.email.trim().toLowerCase():'';
   const newPassword=typeof body.newPassword==='string'?body.newPassword:'';
   if(!isValidEmail(email)) return res.status(400).json({message:'Enter a valid email address'});
-  if(!isValidPasswordChange(newPassword)) return res.status(400).json({message:'New password is required and must be no more than 72 bytes'});
+  if(!isValidPasswordChange(newPassword)) return res.status(400).json({message:'New password is required'});
 
   const connection=await db.getConnection();
   try{
@@ -595,7 +597,6 @@ app.post('/api/students', authenticate, authorize('admin'), async (req, res, nex
   const password=typeof s.password==='string'?s.password:'';
   if(!isValidEmail(email)) return res.status(400).json({message:'Enter a valid student email address'});
   if(!password) return res.status(400).json({message:'Portal password is required'});
-  if(Buffer.byteLength(password,'utf8')>72) return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
   const requestedSubjects=s.subject_ids??[];
   if(!Array.isArray(requestedSubjects)) return res.status(400).json({message:'Student subjects must be a list'});
   const subjectIds=[...new Set(requestedSubjects.map(Number))];
@@ -656,10 +657,6 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
         await connection.rollback();
         return res.status(400).json({message:'Portal password is required'});
       }
-      if(Buffer.byteLength(password,'utf8')>72){
-        await connection.rollback();
-        return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
-      }
       if(await studentEmailTaken(connection,email)){
         await connection.rollback();
         return res.status(409).json({message:'An account with that email already exists'});
@@ -668,10 +665,6 @@ app.put('/api/students/:id', authenticate, authorize('admin'), async (req, res, 
       if(email&&!isValidEmail(email)){
         await connection.rollback();
         return res.status(400).json({message:'Enter a valid student email address'});
-      }
-      if(password&&Buffer.byteLength(password,'utf8')>72){
-        await connection.rollback();
-        return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
       }
       if(email&&await studentEmailTaken(connection,email,linkedUserId)){
         await connection.rollback();
@@ -756,10 +749,6 @@ app.post('/api/students/:id/account', authenticate, authorize('admin'), async (r
     if(!password){
       await connection.rollback();
       return res.status(400).json({message:'Portal password is required'});
-    }
-    if(Buffer.byteLength(password,'utf8')>72){
-      await connection.rollback();
-      return res.status(400).json({message:'Portal password must be 72 bytes or fewer'});
     }
     if(students[0].user_id){
       const linkedUserId=Number(students[0].user_id);
@@ -985,7 +974,7 @@ app.post('/api/teachers', authenticate, authorize('admin'), async (req,res,next)
   const t=req.body||{};
   const email=typeof t.email==='string'?t.email.trim().toLowerCase():'';
   if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
-  if(!isValidAccountPassword(t.password)) return res.status(400).json({message:'Teacher password must be at least 12 characters and no more than 72 bytes'});
+  if(!isValidAccountPassword(t.password)) return res.status(400).json({message:'Teacher password is required'});
   const classIds=[...new Set((Array.isArray(t.classIds)?t.classIds:[]).map(Number))];
   const subjectIds=[...new Set((Array.isArray(t.subjectIds)?t.subjectIds:[]).map(Number))];
   if(classIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid classes'});
@@ -1031,7 +1020,7 @@ app.put('/api/teachers/:id', authenticate, authorize('admin'), async (req,res,ne
   const t=req.body||{};
   const email=typeof t.email==='string'?t.email.trim().toLowerCase():'';
   if(!email||email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:'Enter a valid email address'});
-  if(t.password&&!isValidAccountPassword(t.password)) return res.status(400).json({message:'New password must be at least 12 characters and no more than 72 bytes'});
+  if(t.password&&!isValidAccountPassword(t.password)) return res.status(400).json({message:'New password is required'});
   const classIds=[...new Set((Array.isArray(t.classIds)?t.classIds:[]).map(Number))];
   const subjectIds=[...new Set((Array.isArray(t.subjectIds)?t.subjectIds:[]).map(Number))];
   if(classIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid classes'});

@@ -392,8 +392,8 @@ function Login({ onLogin }) {
             )}
             <label>Address<input value={registration.address} onChange={e => setRegistration({ ...registration, address: e.target.value })} placeholder="Enter your address" maxLength={500} /></label>
             <label>Email<input type="email" value={registration.email} onChange={e => setRegistration({ ...registration, email: e.target.value })} placeholder="Enter your email" autoComplete="email" required maxLength={150} /></label>
-            <PasswordInput label="Password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="At least 8 characters" autoComplete="new-password" minLength={8} />
-            <PasswordInput label="Confirm Password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" minLength={8} />
+            <PasswordInput label="Password" value={registration.password} onChange={e => setRegistration({ ...registration, password: e.target.value })} placeholder="Enter password" autoComplete="new-password" />
+            <PasswordInput label="Confirm Password" value={registration.confirmPassword} onChange={e => setRegistration({ ...registration, confirmPassword: e.target.value })} placeholder="Enter password again" autoComplete="new-password" />
             <div className="register-hint">{registerRole === 'student' ? 'Select your class and the subjects you will study.' : 'Class and subject assignments will be added by the admin after your registration.'}</div>
           </>
         ) : view === 'login' && (
@@ -976,7 +976,7 @@ function Students(){
             : 'Enter an email and password to create the student portal login.'}</p>
         </div>
         <label>Email<input type="email" value={accountForm.email} onChange={e=>setAccountForm({...accountForm,email:e.target.value})} required={!accountStudent.account_email} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
-        <label>Password<input type="password" value={accountForm.password} onChange={e=>setAccountForm({...accountForm,password:e.target.value})} required maxLength={72} placeholder="Enter password" autoComplete="new-password"/></label>
+        <label>Password<input type="password" value={accountForm.password} onChange={e=>setAccountForm({...accountForm,password:e.target.value})} required placeholder="Enter password" autoComplete="new-password"/></label>
       </div>
       <div className="modal-actions">
         <button type="button" className="secondary" onClick={closeAccountModal} disabled={accountSaving}>Cancel</button>
@@ -1006,7 +1006,7 @@ function Students(){
           : 'Email and password create the student portal sign-in (attendance and results).'}</p>
       </div>
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required={!hasAccount} maxLength={150} placeholder="student@example.com" autoComplete="off"/></label>
-      <label>{hasAccount?'New Password (optional)':'Portal Password'}<input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} required={!hasAccount} maxLength={72} placeholder={hasAccount?'Leave blank to keep current':'Enter password'} autoComplete="new-password"/></label>
+      <label>{hasAccount?'New Password (optional)':'Portal Password'}<input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} required={!hasAccount} placeholder={hasAccount?'Leave blank to keep current':'Enter password'} autoComplete="new-password"/></label>
     </FormModal>}
     <section className="panel student-directory">
       <div className="student-directory-head"><div><span>Student directory</span><h3>Enrolled students</h3></div><span>{rows.length} record{rows.length===1?'':'s'}{loading?' · Updating':''}</span></div>
@@ -1333,7 +1333,7 @@ function Teachers(){
       <label>Father name<input value={form.father_name} onChange={e=>setForm({...form,father_name:e.target.value})}/></label>
       <label>Phone<input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
       <label>Email<input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required/></label>
-      <PasswordInput label={editing?'New password (optional)':'Password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder={editing?'Leave blank to keep current password':'At least 12 characters'} required={!editing} minLength={12} maxLength={72}/>
+      <PasswordInput label={editing?'New password (optional)':'Password'} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} placeholder={editing?'Leave blank to keep current password':'Enter password'} required={!editing}/>
       <label className="full-field">Address<input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
       <label className="full-field">Account status<select value={form.active?'active':'inactive'} onChange={e=>setForm({...form,active:e.target.value==='active'})}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
       <div className="full-field teacher-assignment-picker"><strong>Assigned subjects</strong><p>Tick one or more classes, then tick the subjects this teacher teaches in each class. The teacher only sees those classes' students, attendance, tests, and results.</p><div className="assign-class-checks"><span>Classes</span><div className="check-grid">{classes.map(classItem=><label key={classItem.id}><input type="checkbox" checked={assignedClassIds.includes(Number(classItem.id))} onChange={()=>toggleAssignClass(Number(classItem.id))}/>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</label>)}</div></div>{orderedAssignedClassIds.length?orderedAssignedClassIds.map(classId=>{const classItem=classes.find(item=>Number(item.id)===classId);const classSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(classId));return <div className="subject-class-group" key={classId}><span className="subject-class-group-title">{classItem?.name||'Class'}{classItem?.section?` - ${classItem.section}`:''}</span>{classSubjects.length?<div className="check-grid">{classSubjects.map(subject=><label key={subject.id}><input type="checkbox" checked={form.subjectIds.includes(Number(subject.id))} onChange={()=>toggle('subjectIds',Number(subject.id))}/>{subject.name}</label>)}</div>:<p>No subjects added to this class yet. Add them from Classes first.</p>}</div>}):<p>Tick one or more classes above to show their subjects.</p>}{form.subjectIds.length>0?<p className="subject-selected-summary"><strong>{form.subjectIds.length}</strong> subject(s) selected: {selectedSubjectLabels.join(', ')}</p>:orderedAssignedClassIds.length>0?<p className="subject-selected-summary">No subjects ticked yet — a class alone does not give access; tick at least one subject.</p>:null}</div>
@@ -2037,8 +2037,8 @@ function AccountSecurity({email,onAccountUpdated}){
       <div className="form-grid">
         {error&&<div className="full-field alert error" role="alert">{error}</div>}
         <label className="full-field">Email<input type="email" value={form.email} onChange={event=>setForm(current=>({...current,email:event.target.value}))} autoComplete="email" maxLength={150} required/></label>
-        <PasswordInput label="New password" value={form.newPassword} onChange={event=>setForm(current=>({...current,newPassword:event.target.value}))} autoComplete="new-password" maxLength={72}/>
-        <PasswordInput label="Confirm new password" value={form.confirmPassword} onChange={event=>setForm(current=>({...current,confirmPassword:event.target.value}))} autoComplete="new-password" maxLength={72}/>
+        <PasswordInput label="New password" value={form.newPassword} onChange={event=>setForm(current=>({...current,newPassword:event.target.value}))} autoComplete="new-password"/>
+        <PasswordInput label="Confirm new password" value={form.confirmPassword} onChange={event=>setForm(current=>({...current,confirmPassword:event.target.value}))} autoComplete="new-password"/>
       </div>
       <div className="modal-actions">
         <button type="button" className="secondary" onClick={()=>setOpen(false)} disabled={saving}>Cancel</button>

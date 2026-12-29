@@ -31,7 +31,7 @@ npm install
 node setup-database.js
 ```
 
-The setup script checks the database connection, creates missing schema objects, applies the subject archive-column migration, splits shared subjects into one subject row per class, and ensures the initial Admin and Teacher accounts exist. Existing account passwords are never reset by setup. If an initial account must be created, set `INITIAL_ADMIN_PASSWORD` and/or `INITIAL_TEACHER_PASSWORD` in `backend/.env` to unique passwords of at least 12 characters before running the script.
+The setup script checks the database connection, creates missing schema objects, applies the subject archive-column migration, splits shared subjects into one subject row per class, and ensures the initial Admin and Teacher accounts exist. Existing account passwords are never reset by setup. If an initial account must be created, set `INITIAL_ADMIN_PASSWORD` and/or `INITIAL_TEACHER_PASSWORD` in `backend/.env` to a password before running the script — no password length or complexity restrictions are enforced anywhere in the app.
 
 ## Deploy to Render and Vercel
 
@@ -107,7 +107,7 @@ The sign-in page also lets new teachers create an account using an email address
 - Own published test results with marks, totals, and percentages
 - Profile details with class, enrolled courses, join dates, and sign-in email/password management
 
-Students can only view their own attendance, fees, published results, and profile; all other API endpoints reject the student role. Teacher access is class-specific and subject-specific: each subject belongs to exactly one class, and a teacher only sees the students, attendance, tests, and results of the classes where they have an assigned subject. Two classes sharing a subject name (for example English in 9th and English in 10th) have separate subject records, so their data never overlaps. Teachers and students can update their sign-in email and password from My Profile by entering and confirming a new password. New passwords can be any non-empty value up to 72 bytes.
+Students can only view their own attendance, fees, published results, and profile; all other API endpoints reject the student role. Teacher access is class-specific and subject-specific: each subject belongs to exactly one class, and a teacher only sees the students, attendance, tests, and results of the classes where they have an assigned subject. Two classes sharing a subject name (for example English in 9th and English in 10th) have separate subject records, so their data never overlaps. Teachers and students can update their sign-in email and password from My Profile by entering and confirming a new password. New passwords can be any non-empty value — no length or complexity restrictions are enforced (bcrypt internally hashes only the first 72 bytes, so longer passwords still work but are effectively truncated).
 ## Useful commands
 
 Check backend availability:

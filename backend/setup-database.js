@@ -69,8 +69,8 @@ async function main() {
   }
   if (!adminRows.length) {
     const adminPassword = process.env.INITIAL_ADMIN_PASSWORD;
-    if (!adminPassword || adminPassword.length < 12) {
-      throw new Error('Set INITIAL_ADMIN_PASSWORD to a unique password with at least 12 characters');
+    if (!adminPassword) {
+      throw new Error('Set INITIAL_ADMIN_PASSWORD to a unique password');
     }
     await connection.query(
       'INSERT INTO users(role_id, username, password_hash, full_name, email, active) VALUES (?, ?, ?, ?, ?, TRUE)',
@@ -90,8 +90,8 @@ async function main() {
     teacherUserId = teacherUsers[0].id;
   } else {
     const teacherPassword = process.env.INITIAL_TEACHER_PASSWORD;
-    if (!teacherPassword || teacherPassword.length < 12) {
-      throw new Error('Set INITIAL_TEACHER_PASSWORD to a unique password with at least 12 characters');
+    if (!teacherPassword) {
+      throw new Error('Set INITIAL_TEACHER_PASSWORD to a unique password');
     }
     const [result] = await connection.query(
       'INSERT INTO users(role_id, username, password_hash, full_name, email, active) VALUES (?, ?, ?, ?, ?, TRUE)',
