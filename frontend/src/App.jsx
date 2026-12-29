@@ -201,7 +201,7 @@ function App() {
             <div className="user-profile"><div className="avatar">{displayUserName(auth.user.name)?.charAt(0) || 'U'}</div><span>{displayUserName(auth.user.name)}</span></div>
           </div>
         </header>
-        <div className={`content${auth.user.role==='teacher'&&visiblePage==='My Profile'?' profile-content':''}`}>
+        <div className={`content${['teacher','student'].includes(auth.user.role)&&visiblePage==='My Profile'?' profile-content':''}`}>
           {auth.user.role==='teacher'&&teacherResultsAccessError&&<div className="alert error" role="alert">{teacherResultsAccessError}</div>}
           {auth.user.role==='student'&&<>
             {visiblePage === 'Dashboard' && <StudentDashboard />}
@@ -1973,10 +1973,12 @@ function Profile({user,onUserUpdated}){
   const hasAssignment=assignments.classes.length>0||assignments.subjects.length>0;
   const statusLabel=hasAssignment?'Active':'Deactivated';
   const details=isTeacher?[
+      ['Name',profile.name||user.name],
       ['Father / guardian name',profile.father_name],
       ['Phone',profile.phone],
       ['Email',profile.email],
-      ['Address',profile.address]
+      ['Address',profile.address],
+      ['Account status',profile.active?'Active':'Inactive']
     ]:[
       ['Role',user.role],
       ['Email',profile.email||user.email||'—']
@@ -2001,12 +2003,15 @@ function Profile({user,onUserUpdated}){
             <span className={`teacher-status ${hasAssignment?'active':'deactivated'}`}>{statusLabel}</span>
           </div>}
         </div>
-        {!isTeacher&&<div className="table-wrap profile-information-wrap">
+        <div className="profile-section-heading">
+          <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
+        </div>
+        <div className="table-wrap profile-information-wrap">
           <table className="profile-information-table">
             <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
             <tbody>{details.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
           </table>
-        </div>}
+        </div>
       </section>}
     {editing&&<FormModal title="Edit My Profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
       {formError&&<div className="alert error full-field">{formError}</div>}
@@ -2294,6 +2299,25 @@ function StudentProfile({user,onUserUpdated}){
   const joinedOn=profile?.class_joined_on||(profile?.admission_date?String(profile.admission_date).slice(0,10):null);
   const hasAssignment=subjects.length>0;
   const statusLabel=hasAssignment?'Active':'Deactivated';
+  const personalDetails=[
+    ['Serial number',profile?.serial_number],
+    ['Roll number',profile?.roll_number],
+    ['Registration number',profile?.registration_number],
+    ['Student name',profile?.name],
+    ['Father / guardian name',profile?.father_name],
+    ['Guardian phone',profile?.guardian_phone],
+    ['Student phone',profile?.student_phone],
+    ['Email',profile?.email||user.email],
+    ['Date of birth',formatDate(profile?.date_of_birth)],
+    ['Gender',profile?.gender],
+    ['Class',`${profile?.class_name||'—'}${profile?.section?` - ${profile.section}`:''}`],
+    ['Subjects',subjects.length?subjects.map(subject=>subject.name).join(', '):'—'],
+    ['Admission date',formatDate(profile?.admission_date)],
+    ['Joined current class',formatDate(joinedOn)],
+    ['Address',profile?.address],
+    ['Monthly fee',profile?.monthly_fee===null||profile?.monthly_fee===undefined?'—':`PKR ${Number(profile.monthly_fee).toLocaleString()}`],
+    ['Status',profile?.status?`${profile.status.charAt(0).toUpperCase()}${profile.status.slice(1)}`:'—']
+  ];
   const openEdit=()=>{
     setSaved('');setEditError('');
     setEditForm({
@@ -2348,6 +2372,17 @@ function StudentProfile({user,onUserUpdated}){
         ))}
       </div>
       {!subjects.length&&<div className="student-empty">No courses assigned yet.</div>}
+    </section>
+    <section className="panel profile-card profile-details-card">
+      <div className="profile-section-heading">
+        <div><h3>Personal information</h3><p>Complete student profile and academic details</p></div>
+      </div>
+      <div className="table-wrap profile-information-wrap">
+        <table className="profile-information-table">
+          <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
+          <tbody>{personalDetails.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
+        </table>
+      </div>
     </section>
     <AccountSecurity email={profile?.email} onAccountUpdated={email=>{
       setProfile(current=>({...current,email}));
