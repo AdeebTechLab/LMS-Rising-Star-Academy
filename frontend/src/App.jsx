@@ -1667,30 +1667,20 @@ function FinancialReports(){
 function TeacherClasses(){
   const [rows,setRows]=useState([]);
   const [subjects,setSubjects]=useState([]);
-  const [students,setStudents]=useState([]);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
-  useEffect(()=>{api.get('/teacher/assignments').then(r=>{setRows(r.data.classes);setSubjects(r.data.subjects);setStudents(r.data.students||[]);}).catch(e=>setError(appError(e))).finally(()=>setLoading(false));},[]);
+  useEffect(()=>{api.get('/teacher/assignments').then(r=>{setRows(r.data.classes);setSubjects(r.data.subjects);}).catch(e=>setError(appError(e))).finally(()=>setLoading(false));},[]);
   return <>
     <PageHeader title="My Classes" subtitle="Classes and subjects assigned to you"/>
     {error&&<div className="alert error">{error}</div>}
     {loading?<section className="panel teacher-empty">Loading your classes...</section>:!rows.length?<section className="panel teacher-empty">No classes are assigned to you.</section>:rows.map(row=>{
       const classSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(Number(row.id)));
-      const classStudents=students.filter(student=>Number(student.class_id)===Number(row.id));
       const subjectRows=classSubjects.length
-        ?classSubjects.map(subject=>[subject.name,row.section||'—',row.student_count])
-        :[['No subjects assigned',row.section||'—',row.student_count]];
+        ?classSubjects.map(subject=>[subject.name])
+        :[['No subjects assigned']];
       return <section className="panel teacher-class-panel" key={row.id}>
-        <div className="teacher-directory-head"><div><span>Class</span><h3>{row.name}</h3></div><span>{row.student_count} students</span></div>
-        <Table headers={['Subject','Section','Students']} rows={subjectRows}/>
-        <div className="teacher-directory-head"><div><span>Student roster</span><h3>Assigned Students ({classStudents.length})</h3></div></div>
-        {classStudents.length?<Table headers={['S.No.','Roll No.','Student Name','Father/Guardian Name','Subjects']} rows={classStudents.map((student,index)=>[
-          index+1,
-          student.roll_number||'—',
-          <strong key={`class-student-${student.id}`}>{student.name}</strong>,
-          student.father_name||'—',
-          student.subject_names||'—'
-        ])}/>:<div className="teacher-empty">No active students are enrolled in this class.</div>}
+        <div className="teacher-directory-head"><div><span>Class</span><h3>{row.name}{row.section?` - ${row.section}`:''}</h3></div></div>
+        <Table headers={['Assigned Subjects']} rows={subjectRows}/>
       </section>;
     })}
   </>;
