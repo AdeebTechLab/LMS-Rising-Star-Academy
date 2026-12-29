@@ -201,7 +201,7 @@ function App() {
             <div className="user-profile"><div className="avatar">{displayUserName(auth.user.name)?.charAt(0) || 'U'}</div><span>{displayUserName(auth.user.name)}</span></div>
           </div>
         </header>
-        <div className="content">
+        <div className={`content${auth.user.role==='teacher'&&visiblePage==='My Profile'?' profile-content':''}`}>
           {auth.user.role==='teacher'&&teacherResultsAccessError&&<div className="alert error" role="alert">{teacherResultsAccessError}</div>}
           {auth.user.role==='student'&&<>
             {visiblePage === 'Dashboard' && <StudentDashboard />}

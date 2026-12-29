@@ -28,6 +28,7 @@
 .avatar span:before { content:''; }
 .menu-button { display:none; border:0;background:transparent;margin-right:10px; }
 .content { padding:24px 28px 40px; max-width:1500px; margin:auto; }
+.content.profile-content{max-width:none}
 .welcome-row { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:20px; }
 .welcome-row span { color:#98a2b3; text-transform:uppercase; font-size:10px; letter-spacing:1.4px; }
 .welcome-row h1 { margin:4px 0 0; font-size:23px; color:var(--navy); }
