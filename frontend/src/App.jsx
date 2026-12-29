@@ -598,6 +598,19 @@ function Table({headers,rows,actions}) {
   return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}{actions&&<th>Actions</th>}</tr></thead><tbody>{rows.length ? rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}{actions&&<td>{actions(row,i)}</td>}</tr>) : <tr><td className="empty" colSpan={headers.length+(actions?1:0)}>No records found</td></tr>}</tbody></table></div>;
 }
 
+function ProfileInformationTable({label,rows}){
+  return <div className="profile-information-wrap" role="table" aria-label={label}>
+    <div className="profile-information-row profile-information-heading" role="row">
+      <div role="columnheader">Information</div>
+      <div role="columnheader">Details</div>
+    </div>
+    {rows.map(([field,value])=><div className="profile-information-row" role="row" key={field}>
+      <div className="profile-information-label" role="rowheader">{field}</div>
+      <div className="profile-information-value" role="cell">{value||'—'}</div>
+    </div>)}
+  </div>;
+}
+
 function FormModal({title,children,onClose,onSubmit,footer,submitLabel}) {
   return <div className="modal-backdrop"><form className="modal" onSubmit={onSubmit}><div className="modal-head"><h3>{title}</h3><button type="button" onClick={onClose}><X size={18}/></button></div><div className="form-grid">{children}</div><div className="modal-actions">{footer||<><button type="button" className="secondary" onClick={onClose}>Cancel</button><button className="primary"><Save size={16}/>{submitLabel||'Save'}</button></>}</div></form></div>;
 }
@@ -2006,13 +2019,7 @@ function Profile({user,onUserUpdated}){
         <div className="profile-section-heading">
           <div><h3>{isTeacher?'Personal information':'Account details'}</h3><p>{isTeacher?'Contact details associated with your account':'Your account sign-in information'}</p></div>
         </div>
-        <div className="table-wrap profile-information-wrap">
-          <table className="profile-information-table" aria-label="Profile information">
-            <colgroup><col className="profile-information-label-column"/><col/></colgroup>
-            <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
-            <tbody>{details.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
-          </table>
-        </div>
+        <ProfileInformationTable label="Profile information" rows={details}/>
       </section>}
     {editing&&<FormModal title="Edit My Profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
       {formError&&<div className="alert error full-field">{formError}</div>}
@@ -2378,13 +2385,7 @@ function StudentProfile({user,onUserUpdated}){
       <div className="profile-section-heading">
         <div><h3>Personal information</h3><p>Complete student profile and academic details</p></div>
       </div>
-      <div className="table-wrap profile-information-wrap">
-        <table className="profile-information-table" aria-label="Student personal information">
-          <colgroup><col className="profile-information-label-column"/><col/></colgroup>
-          <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
-          <tbody>{personalDetails.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
-        </table>
-      </div>
+      <ProfileInformationTable label="Student personal information" rows={personalDetails}/>
     </section>
     <AccountSecurity email={profile?.email} onAccountUpdated={email=>{
       setProfile(current=>({...current,email}));
