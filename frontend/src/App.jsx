@@ -1995,18 +1995,18 @@ function Profile({user,onUserUpdated}){
           <div className="profile-hero-copy">
             <span className="profile-eyebrow">ACCOUNT PROFILE</span>
             <h2>{name}</h2>
-            <p>{isTeacher?'Your personal and contact information':'Account information'}</p>
+            <p>{isTeacher?'Account profile and status':'Account information'}</p>
           </div>
           {isTeacher&&<div className="profile-hero-meta">
             <span className={`teacher-status ${hasAssignment?'active':'deactivated'}`}>{statusLabel}</span>
           </div>}
         </div>
-        <div className="table-wrap profile-information-wrap">
+        {!isTeacher&&<div className="table-wrap profile-information-wrap">
           <table className="profile-information-table">
             <thead><tr><th scope="col">Information</th><th scope="col">Details</th></tr></thead>
             <tbody>{details.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value||'—'}</td></tr>)}</tbody>
           </table>
-        </div>
+        </div>}
       </section>}
     {editing&&<FormModal title="Edit My Profile" onClose={()=>setEditing(false)} onSubmit={saveProfile}>
       {formError&&<div className="alert error full-field">{formError}</div>}
@@ -2294,25 +2294,6 @@ function StudentProfile({user,onUserUpdated}){
   const joinedOn=profile?.class_joined_on||(profile?.admission_date?String(profile.admission_date).slice(0,10):null);
   const hasAssignment=subjects.length>0;
   const statusLabel=hasAssignment?'Active':'Deactivated';
-  const orDash=value=>value||'—';
-  const infoGroups=[
-    {title:'Identity',Icon:ShieldCheck,rows:[
-      ['Roll number',orDash(profile?.roll_number)],
-      ['Date of birth',formatDate(profile?.date_of_birth)],
-      ['Gender',orDash(profile?.gender)]
-    ]},
-    {title:'Family & contact',Icon:Users,rows:[
-      ['Father / guardian',orDash(profile?.father_name)],
-      ['Guardian phone',orDash(profile?.guardian_phone)],
-      ['Student phone',orDash(profile?.student_phone)],
-      ['Email',orDash(profile?.email)]
-    ]},
-    {title:'Academic record',Icon:GraduationCap,rows:[
-      ['Class',`${profile?.class_name||'—'}${profile?.section?` · Section ${profile.section}`:''}`],
-      ['Admission date',formatDate(profile?.admission_date)],
-      ['Address',orDash(profile?.address),'profile-address']
-    ]}
-  ];
   const openEdit=()=>{
     setSaved('');setEditError('');
     setEditForm({
@@ -2367,18 +2348,6 @@ function StudentProfile({user,onUserUpdated}){
         ))}
       </div>
       {!subjects.length&&<div className="student-empty">No courses assigned yet.</div>}
-    </section>
-    <section className="panel profile-card profile-details-card profile-info-card">
-      <div className="profile-info-groups">
-        {infoGroups.map(({title,Icon,rows})=>(
-          <div className="profile-info-group" key={title}>
-            <div className="profile-info-group-head"><Icon size={15}/><span>{title}</span></div>
-            <div className="profile-info-list">
-              {rows.map(([label,value,extra])=><div className={`profile-info-row${extra?` ${extra}`:''}`} key={label}><span>{label}</span><strong>{value||'—'}</strong></div>)}
-            </div>
-          </div>
-        ))}
-      </div>
     </section>
     <AccountSecurity email={profile?.email} onAccountUpdated={email=>{
       setProfile(current=>({...current,email}));
