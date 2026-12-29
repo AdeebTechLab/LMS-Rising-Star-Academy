@@ -155,7 +155,7 @@ function App() {
     ['Report', FileBarChart]
   ];
   const teacherItems = [
-    ['Dashboard', LayoutDashboard], ['My Classes', School], ['Upload Results', ClipboardList],
+    ['Dashboard', LayoutDashboard], ['My Classes', School], ['My Students', Users], ['Upload Results', ClipboardList],
     ['My Results', FileBarChart], ['My Profile', Users]
   ];
   const studentItems = [
@@ -211,7 +211,7 @@ function App() {
             {visiblePage === 'My Profile' && <StudentProfile user={auth.user} onUserUpdated={updateAuthUser} />}
           </>}
           {auth.user.role!=='student'&&<>
-          {visiblePage === 'Dashboard' && <Dashboard role={auth.user.role} />}
+          {visiblePage === 'Dashboard' && <Dashboard role={auth.user.role} onOpenStudents={()=>setPage('My Students')} />}
           {visiblePage === 'Classes' && <Classes />}
           {visiblePage === 'Students' && <Students />}
           {visiblePage === 'Attendance' && <Attendance />}
@@ -222,6 +222,7 @@ function App() {
           {visiblePage === 'Income & Expenses' && <FinancialManagement />}
           {visiblePage === 'Report' && <FinancialReports />}
           {visiblePage === 'My Classes' && <TeacherClasses />}
+          {visiblePage === 'My Students' && auth.user.role==='teacher' && <TeacherStudents />}
           {visiblePage === 'Upload Results' && <TeacherResults />}
           {visiblePage === 'My Results' && <TeacherMyResults role={auth.user.role} />}
           {visiblePage === 'My Profile' && <Profile user={auth.user} onUserUpdated={updateAuthUser} />}
@@ -428,12 +429,12 @@ function Login({ onLogin }) {
   );
 }
 
-function Dashboard({ role }) {
+function Dashboard({ role, onOpenStudents }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     if (role === 'admin') api.get('/dashboard').then(r => setData(r.data)).catch(() => setData(null));
   }, [role]);
-  if (role !== 'admin') return <TeacherDashboard />;
+  if (role !== 'admin') return <TeacherDashboard onOpenStudents={onOpenStudents} />;
   if (!data) return <Loading />;
   const cards = [
     ['Total Students', data.students, Users, 'blue'], ['Total Classes', data.classes, School, 'purple'],
@@ -466,11 +467,10 @@ function Dashboard({ role }) {
 
 function Loading(){ return <div className="loading"><span/><span/><span/></div>; }
 
-function TeacherDashboard(){
+function TeacherDashboard({onOpenStudents}){
   const [assignments,setAssignments]=useState(null);
   const [assessments,setAssessments]=useState(null);
   const [error,setError]=useState('');
-  const [studentsOpen,setStudentsOpen]=useState(false);
   useEffect(()=>{
     let active=true;
     Promise.all([
@@ -483,8 +483,7 @@ function TeacherDashboard(){
   if(!assignments||!assessments) return <Loading/>;
   const classes=assignments.classes||[];
   const subjects=assignments.subjects||[];
-  const students=assignments.students||[];
-  const totalStudents=classes.reduce((sum,c)=>sum+Number(c.student_count||0),0);
+  const totalStudents=(assignments.students||[]).length;
   const pendingTests=assessments.filter(a=>Number(a.active_student_count)>0&&Number(a.entered_result_count)<Number(a.active_student_count));
   const completedTests=assessments.length-pendingTests.length;
   const cards=[
@@ -506,27 +505,11 @@ function TeacherDashboard(){
           key={title}
           role={clickable?'button':undefined}
           tabIndex={clickable?0:undefined}
-          onClick={clickable?()=>setStudentsOpen(true):undefined}
-          onKeyDown={clickable?event=>{if(event.key==='Enter'||event.key===' ')setStudentsOpen(true);}:undefined}
+          onClick={clickable?onOpenStudents:undefined}
+          onKeyDown={clickable?event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onOpenStudents();}}:undefined}
         ><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{Number(value).toLocaleString()}</strong></div></div>;
       })}
     </div>
-    {studentsOpen&&<div className="modal-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setStudentsOpen(false);}}>
-      <section className="modal teacher-student-modal" role="dialog" aria-modal="true" aria-labelledby="teacher-students-title">
-        <div className="modal-head"><h3 id="teacher-students-title">My Assigned Students ({students.length})</h3><button type="button" onClick={()=>setStudentsOpen(false)} aria-label="Close"><X size={18}/></button></div>
-        <div className="teacher-student-list">
-          {students.length?<Table headers={['S.No.','Roll No.','Student Name','Father/Guardian Name','Class','Subjects']} rows={students.map((student,index)=>[
-            index+1,
-            student.roll_number||'—',
-            <strong key={`student-${student.id}`}>{student.name}</strong>,
-            student.father_name||'—',
-            `${student.class_name||'—'}${student.section?` - ${student.section}`:''}`,
-            student.subject_names||'—'
-          ])}/>:<div className="teacher-empty">No students are assigned to your classes.</div>}
-        </div>
-        <div className="modal-actions"><button type="button" className="secondary" onClick={()=>setStudentsOpen(false)}>Close</button></div>
-      </section>
-    </div>}
     <div className="dashboard-grid">
       <section className="panel">
         <div className="panel-head"><div><span>My classes</span><h3>Assigned classes</h3></div></div>
@@ -554,6 +537,61 @@ function TeacherDashboard(){
       })}/>:<div className="result-empty">No tests created yet.</div>}
     </section>
   </div>;
+}
+
+function TeacherStudents(){
+  const [assignments,setAssignments]=useState(null);
+  const [classFilter,setClassFilter]=useState('');
+  const [subjectFilter,setSubjectFilter]=useState('');
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    api.get('/teacher/assignments')
+      .then(({data})=>{if(active)setAssignments(data);})
+      .catch(e=>{if(active)setError(appError(e));});
+    return ()=>{active=false;};
+  },[]);
+  if(error)return <><PageHeader title="My Students" subtitle="Students in your assigned classes"/><div className="alert error" role="alert">{error}</div></>;
+  if(!assignments)return <Loading/>;
+  const classes=assignments.classes||[];
+  const subjects=assignments.subjects||[];
+  const students=assignments.students||[];
+  const classSubjects=subjects.filter(subject=>!classFilter||Number(subject.class_id)===Number(classFilter));
+  const visibleStudents=students.filter(student=>{
+    if(classFilter&&Number(student.class_id)!==Number(classFilter))return false;
+    if(subjectFilter&&!String(student.subject_names||'').split(', ').includes(
+      subjects.find(subject=>String(subject.id)===subjectFilter)?.name||''
+    ))return false;
+    return true;
+  });
+  return <>
+    <PageHeader title="My Students" subtitle={`${visibleStudents.length} of ${students.length} assigned students`}/>
+    <div className="teacher-student-filters">
+      <label>Class
+        <select value={classFilter} onChange={event=>{setClassFilter(event.target.value);setSubjectFilter('');}}>
+          <option value="">All assigned classes</option>
+          {classes.map(classItem=><option key={classItem.id} value={classItem.id}>{classItem.name}{classItem.section?` - ${classItem.section}`:''}</option>)}
+        </select>
+      </label>
+      <label>Subject
+        <select value={subjectFilter} onChange={event=>setSubjectFilter(event.target.value)}>
+          <option value="">All assigned subjects</option>
+          {classSubjects.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}
+        </select>
+      </label>
+      {(classFilter||subjectFilter)&&<button type="button" className="secondary" onClick={()=>{setClassFilter('');setSubjectFilter('');}}>Clear filters</button>}
+    </div>
+    <section className="panel teacher-student-list">
+      {visibleStudents.length?<Table headers={['S.No.','Roll No.','Student Name','Father/Guardian Name','Class','Subjects']} rows={visibleStudents.map((student,index)=>[
+        index+1,
+        student.roll_number||'—',
+        <strong key={`student-${student.id}`}>{student.name}</strong>,
+        student.father_name||'—',
+        `${student.class_name||'—'}${student.section?` - ${student.section}`:''}`,
+        student.subject_names||'—'
+      ])}/>:<div className="teacher-empty">{students.length?'No students match these filters.':'No students are assigned to your classes.'}</div>}
+    </section>
+  </>;
 }
 
 function Table({headers,rows,actions}) {
