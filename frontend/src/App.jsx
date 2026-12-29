@@ -1305,7 +1305,9 @@ function Teachers(){
     // assigned subject (each subject belongs to exactly one class).
     const assignedClassIds=teacherClassIds(teacher);
     const assignedClasses=assignedClassIds.map(id=>classes.find(classItem=>Number(classItem.id)===Number(id))?.name).filter(Boolean);
-    const assignedSubjects=(teacher.subjectIds||[]).map(id=>subjects.find(subject=>Number(subject.id)===Number(id))).filter(Boolean).map(subject=>subject.classNames?`${subject.name} - ${subject.classNames}`:subject.name);
+    // The Class column already lists this teacher's classes, so subjects are
+    // shown by plain name only (duplicate names across classes collapse to one tag).
+    const assignedSubjects=[...new Set((teacher.subjectIds||[]).map(id=>subjects.find(subject=>Number(subject.id)===Number(id))?.name).filter(Boolean))];
     const assignmentTags=(items,label)=>items.length?<div className="teacher-assignment-tags">{items.slice(0,2).map(item=><span key={`${label}-${teacher.id}-${item}`}>{item}</span>)}{items.length>2&&<span className="teacher-more-tag">+{items.length-2}</span>}</div>:<span className="teacher-unassigned">No {label.toLowerCase()} assigned</span>;
     return [
       <div className="teacher-name-cell" key={`name-${teacher.id}`}><span>{teacher.name?.charAt(0)?.toUpperCase()||'T'}</span><div><strong>{teacher.name}</strong></div></div>,
