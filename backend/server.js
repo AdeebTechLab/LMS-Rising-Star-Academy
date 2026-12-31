@@ -1394,7 +1394,7 @@ const STUDENT_REPORT_FIELDS=[
 
 app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,next)=>{
   try{
-    const {type,classId,studentId,assessmentId,subjectId,subjectIds,studentIds,fields}=req.query;
+    const {type,classId,studentId,assessmentId,subjectId,subjectIds,studentIds,fields,status}=req.query;
     let title='';
     let subtitle='';
     let headers=[];
@@ -1508,15 +1508,18 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
     }else if(type==='students'){
       const requestedIds=[...new Set(String(studentIds||'').split(',').filter(Boolean).map(Number))];
       if(requestedIds.length>500||requestedIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid students'});
+      const classFilterId=classId?Number(classId):null;
+      if(classId&&(!Number.isInteger(classFilterId)||classFilterId<=0)) return res.status(400).json({message:'Select a valid class'});
+      const statusFilter=String(status||'').trim().toLowerCase();
+      if(statusFilter&&!['all','active','inactive'].includes(statusFilter)) return res.status(400).json({message:'Select a valid student status filter'});
+      const statusLabel=statusFilter==='active'?'Active':statusFilter==='inactive'?'Deactivated':'All (Active & Deactivated)';
       const requestedFields=String(fields||'').split(',').map(value=>value.trim()).filter(Boolean);
       const selectedFields=requestedFields.length
         ? STUDENT_REPORT_FIELDS.filter(field=>requestedFields.includes(field.key))
         : STUDENT_REPORT_FIELDS;
       if(!selectedFields.length) return res.status(400).json({message:'Select at least one field to include in the PDF'});
       let records=[];
-      if(requestedIds.length){
-        const placeholders=requestedIds.map(()=>'?').join(',');
-        [records]=await db.execute(`SELECT s.name,s.roll_number,s.registration_number,s.father_name,s.gender,s.address,
+      const studentSelect=`SELECT s.name,s.roll_number,s.registration_number,s.father_name,s.gender,s.address,
             s.guardian_phone,s.student_phone,DATE_FORMAT(s.admission_date,'%Y-%m-%d') admission_date,s.monthly_fee,s.status,
             c.name class_name,u.email account_email,
             (SELECT COUNT(*) FROM student_subjects ss WHERE ss.student_id=s.id) subject_count,
@@ -1525,19 +1528,118 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
               WHERE ss.student_id=s.id) subject_names
           FROM students s
           LEFT JOIN classes c ON c.id=s.class_id
-          LEFT JOIN users u ON u.id=s.user_id
+          LEFT JOIN users u ON u.id=s.user_id`;
+      if(requestedIds.length){
+        const placeholders=requestedIds.map(()=>'?').join(',');
+        [records]=await db.execute(`${studentSelect}
           WHERE s.id IN (${placeholders})
           ORDER BY s.serial_number`,requestedIds);
+      }else{
+        if(classFilterId){
+          const [classRows]=await db.execute('SELECT id FROM classes WHERE id=? AND active=TRUE',[classFilterId]);
+          if(!classRows.length) return res.status(404).json({message:'Class not found'});
+        }
+        const havingClause=statusFilter==='active'?'HAVING subject_count > 0':statusFilter==='inactive'?'HAVING subject_count = 0':'';
+        [records]=await db.execute(`${studentSelect}
+          ${classFilterId?'WHERE s.class_id=?':''}
+          ${havingClause}
+          ORDER BY s.serial_number`,classFilterId?[classFilterId]:[]);
       }
       const monthlyTotal=records.reduce((sum,record)=>sum+Number(record.monthly_fee||0),0);
       const filters=[];
-      if(records.length!==requestedIds.length) filters.push('Some selected students are no longer available');
-      title='Student Registration Report';
-      subtitle=`Students in view: ${records.length} | Fields included: ${selectedFields.map(field=>field.label).join(', ')} | Monthly fees total: PKR ${monthlyTotal.toLocaleString('en-PK')} | Generated from the Student Registration page${filters.length?` | ${filters.join(' | ')}`:''}`;
+      if(requestedIds.length&&records.length!==requestedIds.length) filters.push('Some selected students are no longer available');
+      title='Student Information Report';
+      subtitle=`Students in view: ${records.length}${statusFilter?` | Status: ${statusLabel}`:''} | Fields included: ${selectedFields.map(field=>field.label).join(', ')} | Monthly fees total: PKR ${monthlyTotal.toLocaleString('en-PK')} | ${requestedIds.length&&!statusFilter?'Generated from the Student Registration page':`Generated from the Report PDF page${classFilterId?' | Class filter applied':' | Classes: all'}`}${filters.length?` | ${filters.join(' | ')}`:''}`;
       headers=selectedFields.map(field=>field.label);
       rows=records.map(record=>selectedFields.map(field=>field.get(record)));
       widths=selectedFields.map(field=>field.width);
-      filename=`students-report-${records.length}.pdf`;
+      filename=`students-report-${statusFilter&&statusFilter!=='all'?`${statusFilter}-`:''}${records.length}.pdf`;
+    }else if(type==='classes'){
+      const id=classId?Number(classId):null;
+      if(classId&&(!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select a valid class'});
+      const subjectNumber=subjectId?Number(subjectId):null;
+      if(subjectId&&(!Number.isInteger(subjectNumber)||subjectNumber<=0)) return res.status(400).json({message:'Select a valid subject'});
+      let selectedSubject=null;
+      if(subjectNumber){
+        const subjectParams=[subjectNumber];
+        const subjectClassFilter=id?' AND class_id=?':'';
+        if(id)subjectParams.push(id);
+        const [subjectRows]=await db.execute(`SELECT id,name,class_id FROM subjects WHERE id=? AND active=TRUE${subjectClassFilter}`,subjectParams);
+        if(!subjectRows.length) return res.status(400).json({message:id?'Select a subject assigned to the selected class':'Subject not found'});
+        selectedSubject=subjectRows[0];
+      }
+      const targetClassId=id||(selectedSubject?Number(selectedSubject.class_id):null);
+      const requestedFields=String(fields||'').split(',').map(value=>value.trim()).filter(Boolean);
+      const requestedIds=[...new Set(String(studentIds||'').split(',').filter(Boolean).map(Number))];
+      if(requestedIds.length>500||requestedIds.some(sid=>!Number.isInteger(sid)||sid<=0)) return res.status(400).json({message:'Select valid students'});
+      if(requestedFields.length||requestedIds.length){
+        const selectedFields=requestedFields.length
+          ? STUDENT_REPORT_FIELDS.filter(field=>requestedFields.includes(field.key))
+          : STUDENT_REPORT_FIELDS;
+        if(!selectedFields.length) return res.status(400).json({message:'Select at least one field to include in the PDF'});
+        let classLabel='All classes';
+        if(targetClassId){
+          const [classRows]=await db.execute('SELECT name,section FROM classes WHERE id=? AND active=TRUE',[targetClassId]);
+          if(!classRows.length) return res.status(404).json({message:'Class not found'});
+          classLabel=`${classRows[0].name}${classRows[0].section?` - ${classRows[0].section}`:''}`;
+        }
+        const whereParts=[];
+        const queryParams=[];
+        if(targetClassId){whereParts.push('s.class_id=?');queryParams.push(targetClassId);}
+        if(selectedSubject){
+          whereParts.push('EXISTS (SELECT 1 FROM student_subjects ss_filter WHERE ss_filter.student_id=s.id AND ss_filter.subject_id=?)');
+          queryParams.push(selectedSubject.id);
+        }
+        if(requestedIds.length){
+          whereParts.push(`s.id IN (${requestedIds.map(()=>'?').join(',')})`);
+          queryParams.push(...requestedIds);
+        }
+        const studentSelect=`SELECT s.name,s.roll_number,s.registration_number,s.father_name,s.gender,s.address,
+              s.guardian_phone,s.student_phone,DATE_FORMAT(s.admission_date,'%Y-%m-%d') admission_date,s.monthly_fee,s.status,
+              c.name class_name,u.email account_email,
+              (SELECT COUNT(*) FROM student_subjects ss WHERE ss.student_id=s.id) subject_count,
+              (SELECT GROUP_CONCAT(sub.name ORDER BY sub.name SEPARATOR ', ')
+                FROM student_subjects ss JOIN subjects sub ON sub.id=ss.subject_id
+                WHERE ss.student_id=s.id) subject_names
+            FROM students s
+            LEFT JOIN classes c ON c.id=s.class_id
+            LEFT JOIN users u ON u.id=s.user_id`;
+        const [records]=await db.execute(`${studentSelect}
+          ${whereParts.length?`WHERE ${whereParts.join(' AND ')}`:''}
+          ORDER BY s.serial_number`,queryParams);
+        const monthlyTotal=records.reduce((sum,record)=>sum+Number(record.monthly_fee||0),0);
+        title='Class Information Report';
+        subtitle=`Class: ${classLabel} | Subject: ${selectedSubject?selectedSubject.name:'All subjects'} | Students in view: ${records.length} | Fields included: ${selectedFields.map(field=>field.label).join(', ')} | Monthly fees total: PKR ${monthlyTotal.toLocaleString('en-PK')} | Generated from the Report PDF page`;
+        headers=selectedFields.map(field=>field.label);
+        rows=records.map(record=>selectedFields.map(field=>field.get(record)));
+        widths=selectedFields.map(field=>field.width);
+        filename=`class-information-${selectedSubject?`subject-${selectedSubject.id}-`:''}${records.length}-student${records.length===1?'':'s'}.pdf`;
+      }else{
+        const params=[];
+        let classFilter='';
+        if(targetClassId){classFilter=' AND c.id=?';params.push(targetClassId);}
+        const [records]=selectedSubject
+          ? await db.execute(`SELECT c.name,c.section,
+              (SELECT COUNT(DISTINCT ss.student_id) FROM student_subjects ss JOIN students s ON s.id=ss.student_id WHERE ss.subject_id=? AND s.class_id=c.id) student_count,
+              1 subject_count,
+              ? subject_names,
+              (SELECT COUNT(DISTINCT tsa.teacher_id) FROM teacher_subject_assignments tsa WHERE tsa.subject_id=?) teacher_count
+            FROM classes c WHERE c.active=TRUE${classFilter}
+            ORDER BY c.name,c.section`,[selectedSubject.id,selectedSubject.name,selectedSubject.id,...params])
+          : await db.execute(`SELECT c.name,c.section,
+              (SELECT COUNT(*) FROM students s WHERE s.class_id=c.id) student_count,
+              (SELECT COUNT(*) FROM subjects sub WHERE sub.class_id=c.id AND sub.active=TRUE) subject_count,
+              (SELECT GROUP_CONCAT(sub.name ORDER BY sub.name SEPARATOR ', ') FROM subjects sub WHERE sub.class_id=c.id AND sub.active=TRUE) subject_names,
+              (SELECT COUNT(DISTINCT tsa.teacher_id) FROM teacher_subject_assignments tsa JOIN subjects sub ON sub.id=tsa.subject_id WHERE sub.class_id=c.id) teacher_count
+            FROM classes c WHERE c.active=TRUE${classFilter}
+            ORDER BY c.name,c.section`,params);
+        if(targetClassId&&!records.length) return res.status(404).json({message:'Class not found'});
+        title='Class Information Report';
+        subtitle=`${targetClassId?'Selected class':'All classes'} | Subject: ${selectedSubject?selectedSubject.name:'All subjects'} | Classes in view: ${records.length} | Generated from the Report PDF page`;
+        headers=['#','Class','Section','Subjects','Subject Count','Students','Teachers'];
+        rows=records.map((record,index)=>[index+1,record.name,record.section||'—',record.subject_names||'—',Number(record.subject_count),Number(record.student_count),Number(record.teacher_count)]);
+        filename=`class-information-${selectedSubject?`subject-${selectedSubject.id}-`:''}${records.length}-class${records.length===1?'':'es'}.pdf`;
+      }
     }else{
       return res.status(400).json({message:'Select a supported report type'});
     }

@@ -151,8 +151,8 @@ function App() {
   const adminItems = [
     ['Dashboard', LayoutDashboard], ['Classes', School], ['Students', Users],
     ['Attendance', CalendarCheck], ['Test', ClipboardList], ['Results', FileBarChart],
-    ['Teachers', GraduationCap], ['Fees', WalletCards], ['Income & Expenses', CircleDollarSign],
-    ['Report', FileBarChart]
+    ['Teachers', GraduationCap], ['Fees', WalletCards], ['Expenses', CircleDollarSign],
+    ['Report PDF', FileBarChart]
   ];
   const teacherItems = [
     ['Dashboard', LayoutDashboard], ['My Classes', School], ['My Students', Users], ['Upload Results', ClipboardList],
@@ -219,8 +219,8 @@ function App() {
           {visiblePage === 'Results' && <TeacherResults adminView />}
           {visiblePage === 'Teachers' && <Teachers />}
           {visiblePage === 'Fees' && <Fees />}
-          {visiblePage === 'Income & Expenses' && <FinancialManagement />}
-          {visiblePage === 'Report' && <FinancialReports />}
+          {visiblePage === 'Expenses' && <FinancialManagement />}
+          {visiblePage === 'Report PDF' && <FinancialReports />}
           {visiblePage === 'My Classes' && <TeacherClasses />}
           {visiblePage === 'My Students' && auth.user.role==='teacher' && <TeacherStudents />}
           {visiblePage === 'Upload Results' && <TeacherResults />}
@@ -840,11 +840,6 @@ function Students(){
   const [feeStatus,setFeeStatus]=useState(null);
   const [feeStatusLoading,setFeeStatusLoading]=useState(false);
   const [feeStatusError,setFeeStatusError]=useState('');
-  const [downloadingPdf,setDownloadingPdf]=useState(false);
-  const [pdfSelectOpen,setPdfSelectOpen]=useState(false);
-  const [pdfStep,setPdfStep]=useState(1);
-  const [selectedPdfIds,setSelectedPdfIds]=useState([]);
-  const [selectedPdfFields,setSelectedPdfFields]=useState(ALL_STUDENT_PDF_FIELDS);
   const [form,setForm]=useState(emptyStudentForm);
   const load=(searchTerm=search)=>{
     setLoading(true);
@@ -918,47 +913,6 @@ function Students(){
   };
   const hasStudentAssignment=student=>(student.subject_ids||[]).length>0;
   const visibleRows=rows.filter(student=>statusFilter===''||(statusFilter==='active'&&hasStudentAssignment(student))||(statusFilter==='inactive'&&!hasStudentAssignment(student)));
-  const openPdfSelection=()=>{
-    if(downloadingPdf)return;
-    if(!visibleRows.length){setError('There are no students in the current view to download');return;}
-    setError('');
-    setSelectedPdfIds(visibleRows.map(student=>Number(student.id)));
-    setPdfStep(1);
-    setPdfSelectOpen(true);
-  };
-  const closePdfSelection=()=>{if(downloadingPdf)return;setPdfSelectOpen(false);setSelectedPdfIds([]);};
-  const togglePdfStudent=id=>setSelectedPdfIds(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id]);
-  const allPdfSelected=visibleRows.length>0&&visibleRows.every(student=>selectedPdfIds.includes(Number(student.id)));
-  const toggleAllPdf=()=>setSelectedPdfIds(allPdfSelected?[]:visibleRows.map(student=>Number(student.id)));
-  const togglePdfField=key=>setSelectedPdfFields(current=>current.includes(key)?current.filter(item=>item!==key):[...current,key]);
-  const allPdfFieldsSelected=ALL_STUDENT_PDF_FIELDS.every(key=>selectedPdfFields.includes(key));
-  const toggleAllPdfFields=()=>setSelectedPdfFields(allPdfFieldsSelected?[]:ALL_STUDENT_PDF_FIELDS);
-  const downloadStudentsPdf=async()=>{
-    if(downloadingPdf)return;
-    if(!selectedPdfIds.length){setError('Select at least one student to download');return;}
-    if(!selectedPdfFields.length){setError('Select at least one field to include in the PDF');return;}
-    setDownloadingPdf(true);setError('');
-    try{
-      const response=await api.get('/reports/pdf',{params:{type:'students',studentIds:selectedPdfIds.join(','),fields:selectedPdfFields.join(',')},responseType:'blob'});
-      const url=window.URL.createObjectURL(response.data);
-      const anchor=document.createElement('a');
-      const disposition=response.headers['content-disposition'];
-      anchor.href=url;
-      anchor.download=disposition?.match(/filename="?([^";]+)"?/i)?.[1]||'students-report.pdf';
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(()=>window.URL.revokeObjectURL(url),1000);
-      closePdfSelection();
-    }catch(e){
-      const responseData=e.response?.data;
-      if(responseData instanceof Blob){
-        const text=await responseData.text();
-        try{setError(JSON.parse(text).message||appError(e));}
-        catch{setError(text||appError(e));}
-      }else setError(appError(e));
-    }finally{setDownloadingPdf(false);}
-  };
   const totalMonthlyFees=visibleRows.reduce((total,student)=>total+Number(student.monthly_fee||0),0);
   const visibleStatus=statusFilter||'all';
   const assignedSubjects=subjects.filter(subject=>(subject.classIds||[]).map(Number).includes(Number(form.class_id)));
@@ -988,7 +942,7 @@ function Students(){
   });
   return <>
     <PageHeader title="Student Registration" subtitle="Manage student profiles, contacts, fees, and enrollment status" action="Register Student" onAction={openModal}/>
-    {error&&!open&&!pdfSelectOpen&&<div className="alert error" role="alert">{error}</div>}
+    {error&&!open&&<div className="alert error" role="alert">{error}</div>}
     <div className="student-overview">
       <div><span>Students in view</span><strong>{visibleRows.length}</strong><small>{visibleStatus==='all'?'All statuses':statusFilter==='active'?'Assigned (Active) students':'Not assigned (Deactivated) students'}</small></div>
       <div><span>Monthly fees in view</span><strong>PKR {totalMonthlyFees.toLocaleString()}</strong><small>Total from the records currently shown</small></div>
@@ -997,65 +951,9 @@ function Students(){
       <label className="student-search"><Search size={17}/><input type="search" aria-label="Search students" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Name, roll, guardian, phone, or class"/></label>
       <label className="student-status-filter"><span>Status</span><select aria-label="Filter students by status" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="">All statuses</option><option value="active">Assigned (Active)</option><option value="inactive">Not assigned (Deactivated)</option></select></label>
       <button className="primary student-search-button" type="submit" disabled={loading}><Search size={15}/>{loading?'Searching...':'Search'}</button>
-      <button className="secondary student-pdf-button" type="button" disabled={loading||downloadingPdf||!visibleRows.length} onClick={openPdfSelection} title="Choose which students to download as a PDF"><Download size={15}/>Download PDF</button>
       {(search||statusFilter!=='')&&<button className="secondary" type="button" disabled={loading} onClick={()=>{setSearch('');setStatusFilter('');load('');}}>Reset</button>}
     </form>
     {feeStatusStudent&&<FeeStatusModal student={feeStatusStudent} data={feeStatus} loading={feeStatusLoading} error={feeStatusError} onClose={()=>{setFeeStatusStudent(null);setFeeStatus(null);setFeeStatusError('');}}/>}
-    {pdfSelectOpen&&<div className="modal-backdrop"><section className="modal pdf-select-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-select-title">
-      <div className="modal-head"><h3 id="pdf-select-title">Download Students PDF</h3><button type="button" onClick={closePdfSelection} aria-label="Close"><X size={18}/></button></div>
-      <div className="pdf-steps">
-        <span className={pdfStep===1?'active':'done'}>1. Students</span>
-        <ChevronRight size={14}/>
-        <span className={pdfStep===2?'active':''}>2. Fields (columns)</span>
-      </div>
-      <div className="pdf-select-content">
-        {error&&<div className="alert error" role="alert">{error}</div>}
-        {pdfStep===1?
-          <div className="pdf-select-section">
-            <div className="pdf-select-toolbar">
-              <label className="pdf-select-all"><input type="checkbox" checked={allPdfSelected} onChange={toggleAllPdf}/><span>Select students</span></label>
-              <strong>{selectedPdfIds.length} of {visibleRows.length} selected</strong>
-            </div>
-            <div className="pdf-select-list">
-              {visibleRows.map(student=>{
-                const id=Number(student.id);
-                const checked=selectedPdfIds.includes(id);
-                return <label key={student.id} className={checked?'selected':''}>
-                  <input type="checkbox" checked={checked} onChange={()=>togglePdfStudent(id)} aria-label={`Include ${student.name} in the PDF`}/>
-                  <span className="pdf-select-avatar">{student.name?.charAt(0)?.toUpperCase()||'S'}</span>
-                  <span className="pdf-select-info"><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · {student.class_name||'Not assigned'} · {hasStudentAssignment(student)?'Active':'Deactivated'}</small></span>
-                </label>;
-              })}
-            </div>
-          </div>
-        :
-          <div className="pdf-select-section">
-            <div className="pdf-step-summary"><strong>{selectedPdfIds.length} student{selectedPdfIds.length===1?'':'s'} selected</strong><span>Choose the fields (columns) to include in the PDF</span></div>
-            <div className="pdf-select-toolbar">
-              <label className="pdf-select-all"><input type="checkbox" checked={allPdfFieldsSelected} onChange={toggleAllPdfFields}/><span>Select all fields</span></label>
-              <strong>{selectedPdfFields.length} of {ALL_STUDENT_PDF_FIELDS.length} selected</strong>
-            </div>
-            <div className="pdf-field-grid">
-              {STUDENT_PDF_FIELDS.map(([key,label])=>{
-                const checked=selectedPdfFields.includes(key);
-                return <label key={key} className={checked?'selected':''}>
-                  <input type="checkbox" checked={checked} onChange={()=>togglePdfField(key)} aria-label={`Include ${label} column`}/>
-                  <span>{label}</span>
-                </label>;
-              })}
-            </div>
-          </div>}
-      </div>
-      <div className="modal-actions">
-        {pdfStep===1?<>
-          <button type="button" className="secondary" onClick={closePdfSelection} disabled={downloadingPdf}>Cancel</button>
-          <button type="button" className="primary" onClick={()=>{setError('');setPdfStep(2);}} disabled={!selectedPdfIds.length}>Next<ChevronRight size={16}/></button>
-        </>:<>
-          <button type="button" className="secondary" onClick={()=>{setError('');setPdfStep(1);}} disabled={downloadingPdf}>Back</button>
-          <button type="button" className="primary" onClick={downloadStudentsPdf} disabled={downloadingPdf||!selectedPdfFields.length}><Download size={15}/>{downloadingPdf?'Preparing...':`Download PDF (${selectedPdfIds.length} student${selectedPdfIds.length===1?'':'s'} · ${selectedPdfFields.length} field${selectedPdfFields.length===1?'':'s'})`}</button>
-        </>}
-      </div>
-    </section></div>}
     {accountStudent&&<div className="modal-backdrop"><form className="modal" onSubmit={saveAccount}>
       <div className="modal-head"><h3>Portal Login — {accountStudent.name}</h3><button type="button" onClick={closeAccountModal}><X size={18}/></button></div>
       <div className="form-grid">
@@ -1563,9 +1461,11 @@ function FinancialManagement(){
 }
 
 function FinancialReports(){
-  const [reportType,setReportType]=useState('class-attendance');
+  const [reportCategory,setReportCategory]=useState('');
+  const [reportScope,setReportScope]=useState('');
+  const reportType=reportCategory&&reportScope?`${reportScope}-${reportCategory}`:'';
   const [classes,setClasses]=useState([]);
-  const [students,setStudents]=useState([]);
+  const [allStudents,setAllStudents]=useState([]);
   const [subjects,setSubjects]=useState([]);
   const [assessments,setAssessments]=useState([]);
   const [classId,setClassId]=useState('');
@@ -1578,17 +1478,24 @@ function FinancialReports(){
   const [error,setError]=useState('');
   const [loadingOptions,setLoadingOptions]=useState(true);
   const [generating,setGenerating]=useState(false);
+  const [studentStatusFilter,setStudentStatusFilter]=useState('');
+  const [pdfSelectOpen,setPdfSelectOpen]=useState(false);
+  const [pdfStep,setPdfStep]=useState(1);
+  const [selectedPdfIds,setSelectedPdfIds]=useState([]);
+  const [selectedPdfFields,setSelectedPdfFields]=useState(ALL_STUDENT_PDF_FIELDS);
+  const [downloadingPdf,setDownloadingPdf]=useState(false);
   useEffect(()=>{
-    Promise.all([api.get('/classes'),api.get('/students',{params:{status:'active'}}),api.get('/assessments'),api.get('/subjects')])
+    Promise.all([api.get('/classes'),api.get('/students'),api.get('/assessments'),api.get('/subjects')])
       .then(([classResponse,studentResponse,assessmentResponse,subjectResponse])=>{
         setClasses(classResponse.data);
-        setStudents(studentResponse.data);
+        setAllStudents(studentResponse.data);
         setAssessments(assessmentResponse.data);
         setSubjects(subjectResponse.data);
       })
       .catch(e=>setError(appError(e)))
       .finally(()=>setLoadingOptions(false));
   },[]);
+  const students=allStudents.filter(student=>student.status==='active');
   const availableAssessments=assessments.filter(a=>a.status==='published');
   const classAssessments=availableAssessments.filter(a=>String(a.class_id)===classId);
   const filteredClassAssessments=classAssessments.filter(a=>!testSubjectId||String(a.subject_id)===testSubjectId);
@@ -1611,8 +1518,93 @@ function FinancialReports(){
   useEffect(()=>{
     setSelectedSubjectIds(subjectOptionKey?subjectOptionKey.split(','):[]);
   },[subjectOptionKey]);
+  const isStudentActive=student=>(student.subject_ids||[]).length>0;
+  const activeInfoCount=allStudents.filter(isStudentActive).length;
+  const inactiveInfoCount=allStudents.length-activeInfoCount;
+  const infoStudents=allStudents.filter(student=>{
+    if(studentStatusFilter==='active') return isStudentActive(student);
+    if(studentStatusFilter==='inactive') return !isStudentActive(student);
+    return true;
+  });
+  const studentStatusLabel=studentStatusFilter==='active'?'Active':studentStatusFilter==='inactive'?'Deactivated':'All (Active & Deactivated)';
+  const classInfoStudents=allStudents.filter(student=>{
+    if(classId&&String(student.class_id)!==String(classId)) return false;
+    if(testSubjectId&&!(student.subject_ids||[]).map(Number).includes(Number(testSubjectId))) return false;
+    return true;
+  });
+  const selectedClassInfo=classes.find(c=>String(c.id)===String(classId));
+  const selectedSubjectInfo=subjects.find(s=>String(s.id)===String(testSubjectId));
+  const classInfoLabel=selectedClassInfo?`${selectedClassInfo.name}${selectedClassInfo.section?` - ${selectedClassInfo.section}`:''}${selectedSubjectInfo?` — ${selectedSubjectInfo.name}`:' — All subjects'}`:'All classes';
+  const activeModalStudents=reportType==='class-info'?classInfoStudents:infoStudents;
+  const modalTitle=reportType==='class-info'?`Download Class Information PDF — ${classInfoLabel}`:`Download Student Information PDF — ${studentStatusLabel}`;
+  const allInfoPdfSelected=activeModalStudents.length>0&&activeModalStudents.every(student=>selectedPdfIds.includes(Number(student.id)));
+  const toggleInfoPdfStudent=id=>setSelectedPdfIds(current=>current.includes(id)?current.filter(item=>item!==id):[...current,id]);
+  const toggleAllInfoPdf=()=>setSelectedPdfIds(allInfoPdfSelected?[]:activeModalStudents.map(student=>Number(student.id)));
+  const toggleInfoPdfField=key=>setSelectedPdfFields(current=>current.includes(key)?current.filter(item=>item!==key):[...current,key]);
+  const allInfoPdfFieldsSelected=ALL_STUDENT_PDF_FIELDS.every(key=>selectedPdfFields.includes(key));
+  const toggleAllInfoPdfFields=()=>setSelectedPdfFields(allInfoPdfFieldsSelected?[]:ALL_STUDENT_PDF_FIELDS);
+  const closeInfoPdfSelection=()=>{if(downloadingPdf)return;setPdfSelectOpen(false);setSelectedPdfIds([]);};
+  const downloadStudentInfoPdf=async()=>{
+    if(downloadingPdf)return;
+    if(!selectedPdfIds.length){setError('Select at least one student to download');return;}
+    if(!selectedPdfFields.length){setError('Select at least one field to include in the PDF');return;}
+    setDownloadingPdf(true);setError('');
+    try{
+      const params=reportType==='class-info'
+        ? {type:'classes',...(classId?{classId}:{}),...(testSubjectId?{subjectId:testSubjectId}:{}),studentIds:selectedPdfIds.join(','),fields:selectedPdfFields.join(',')}
+        : {type:'students',studentIds:selectedPdfIds.join(','),fields:selectedPdfFields.join(','),status:studentStatusFilter||'all'};
+      const response=await api.get('/reports/pdf',{params,responseType:'blob'});
+      const url=window.URL.createObjectURL(response.data);
+      const anchor=document.createElement('a');
+      const disposition=response.headers['content-disposition'];
+      anchor.href=url;
+      anchor.download=disposition?.match(/filename="?([^";]+)"?/i)?.[1]||(reportType==='class-info'?'class-information-report.pdf':'students-report.pdf');
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(()=>window.URL.revokeObjectURL(url),1000);
+      closeInfoPdfSelection();
+    }catch(e){
+      const responseData=e.response?.data;
+      if(responseData instanceof Blob){
+        const text=await responseData.text();
+        try{setError(JSON.parse(text).message||appError(e));}
+        catch{setError(text||appError(e));}
+      }else setError(appError(e));
+    }finally{setDownloadingPdf(false);}
+  };
   const downloadReport=async event=>{
     event.preventDefault();
+    if(!reportCategory){setError('Select a report type (Attendance, Test, or Personal Information)');return;}
+    if(!reportScope){setError('Select Class or Student');return;}
+    if(reportType==='student-info'){
+      if(loadingOptions) return;
+      if(!studentStatusFilter){
+        setError('Select student status (Active, Deactivated, or All)');
+        return;
+      }
+      if(!infoStudents.length){
+        setError(`No ${studentStatusFilter==='active'?'active':studentStatusFilter==='inactive'?'deactivated':''} students found`.replace(/\s+/g,' '));
+        return;
+      }
+      setError('');
+      setSelectedPdfIds(infoStudents.map(student=>Number(student.id)));
+      setPdfStep(1);
+      setPdfSelectOpen(true);
+      return;
+    }
+    if(reportType==='class-info'){
+      if(loadingOptions) return;
+      if(!classInfoStudents.length){
+        setError('No students found for the selected class and subject');
+        return;
+      }
+      setError('');
+      setSelectedPdfIds(classInfoStudents.map(student=>Number(student.id)));
+      setPdfStep(2);
+      setPdfSelectOpen(true);
+      return;
+    }
     if(studentReport&&!studentId){
       setError('Choose a student from the search results');
       setStudentPickerOpen(true);
@@ -1633,6 +1625,10 @@ function FinancialReports(){
       }else if(reportType==='class-test'){
         Object.assign(params,{classId});
         if(assessmentId)params.assessmentId=assessmentId;
+        if(testSubjectId)params.subjectId=testSubjectId;
+      }else if(reportType==='class-info'){
+        params.type='classes';
+        if(classId)params.classId=classId;
         if(testSubjectId)params.subjectId=testSubjectId;
       }else{
         Object.assign(params,{studentId});
@@ -1659,17 +1655,25 @@ function FinancialReports(){
     }finally{setGenerating(false);}
   };
   return <>
-    <PageHeader title="Report" subtitle="Generate and download attendance and test reports"/>
+    <PageHeader title="Report PDF" subtitle="Generate and download attendance, test, student, and class reports"/>
     {error&&<div className="alert error">{error}</div>}
     <section className="panel report-builder">
       <div className="report-builder-heading"><FileBarChart size={22}/><div><strong>PDF Report</strong><span>Choose the report, apply filters, and download it.</span></div></div>
       <form className="form-grid report-filter-grid" onSubmit={downloadReport}>
-        <label>Report Type<select value={reportType} onChange={e=>{setReportType(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setAssessmentId('');setError('');}}>
-          <option value="class-attendance">Class Attendance</option>
-          <option value="student-attendance">Student Attendance</option>
-          <option value="class-test">Class Test</option>
-          <option value="student-test">Student Test</option>
+        <label>Report Type<select aria-label="Report Type" value={reportCategory} onChange={e=>{setReportCategory(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setAssessmentId('');setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
+          <option value="">Select report type</option>
+          <option value="attendance">Attendance</option>
+          <option value="test">Test</option>
+          <option value="info">Personal Information</option>
         </select></label>
+        {reportCategory&&<label>Report For<select aria-label="Report For" value={reportScope} onChange={e=>{setReportScope(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setAssessmentId('');setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
+          <option value="">Select class or student</option>
+          <option value="class">Class</option>
+          <option value="student">Student</option>
+        </select></label>}
+        {reportType==='student-info'&&<label>Student Status<select aria-label="Filter student information report by status" value={studentStatusFilter} onChange={e=>{setStudentStatusFilter(e.target.value);setPdfSelectOpen(false);setError('');}} required><option value="">Select status</option><option value="active">{loadingOptions?'Active':`Active (${activeInfoCount})`}</option><option value="inactive">{loadingOptions?'Deactivated':`Deactivated (${inactiveInfoCount})`}</option><option value="all">{loadingOptions?'All (Active & Deactivated)':`All (Active & Deactivated) (${allStudents.length})`}</option></select></label>}
+        {reportType==='class-info'&&<label>Class<select value={classId} onChange={e=>{setClassId(e.target.value);setTestSubjectId('');setPdfSelectOpen(false);setError('');}}><option value="">All classes</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?` - ${c.section}`:''}</option>)}</select></label>}
+        {reportType==='class-info'&&<label>Subject<select aria-label="Filter class information by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setPdfSelectOpen(false);setError('');}} disabled={!classId}><option value="">All subjects</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
         {classReport&&<label>Class<select value={classId} onChange={e=>{setClassId(e.target.value);setTestSubjectId('');setAssessmentId('');}} required><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?` - ${c.section}`:''}</option>)}</select></label>}
         {studentReport&&<label className="student-report-picker"><span>Search student</span><div className="student-report-search-wrap"><Search size={15}/><input type="search" aria-label="Search student by name or roll number" aria-autocomplete="list" aria-expanded={studentPickerOpen} value={studentPickerOpen?studentSearch:selectedStudent?`${selectedStudent.roll_number} - ${selectedStudent.name}`:studentSearch} onFocus={()=>{setStudentSearch('');setStudentPickerOpen(true);}} onBlur={()=>setStudentPickerOpen(false)} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');setTestSubjectId('');setAssessmentId('');setStudentPickerOpen(true);}} placeholder="Search by student name or roll number" autoComplete="off"/></div>{studentPickerOpen&&<div className="student-report-dropdown" role="listbox">{loadingOptions?<div className="student-report-empty">Loading students...</div>:filteredStudents.length?filteredStudents.map(student=><button type="button" key={student.id} role="option" aria-selected={String(student.id)===String(studentId)} className="student-report-option" onMouseDown={e=>e.preventDefault()} onClick={()=>{setStudentId(String(student.id));setStudentSearch('');setTestSubjectId('');setAssessmentId('');setStudentPickerOpen(false);}}><strong>{student.roll_number} - {student.name}</strong>{student.class_name&&<small>{student.class_name}</small>}</button>):<div className="student-report-empty">No matching students</div>}</div>}</label>}
         {reportType==='class-test'&&<label>Subject<select aria-label="Filter class tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setAssessmentId('');}} disabled={!classId}><option value="">All subjects</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
@@ -1686,6 +1690,61 @@ function FinancialReports(){
         <div className="report-download-actions"><button className="primary" disabled={generating||loadingOptions||(studentReport&&!studentId)||(dateReport&&!selectedSubjectIds.length)}><Download size={17}/>{generating?'Preparing PDF...':'Download PDF'}</button></div>
       </form>
     </section>
+    {pdfSelectOpen&&<div className="modal-backdrop"><section className="modal pdf-select-modal" role="dialog" aria-modal="true" aria-labelledby="report-pdf-select-title">
+      <div className="modal-head"><h3 id="report-pdf-select-title">{modalTitle}</h3><button type="button" onClick={closeInfoPdfSelection} aria-label="Close"><X size={18}/></button></div>
+      <div className="pdf-steps">
+        <span className={pdfStep===1?'active':'done'}>1. Students</span>
+        <ChevronRight size={14}/>
+        <span className={pdfStep===2?'active':''}>2. Fields (columns)</span>
+      </div>
+      <div className="pdf-select-content">
+        {error&&<div className="alert error" role="alert">{error}</div>}
+        {pdfStep===1?
+          <div className="pdf-select-section">
+            <div className="pdf-select-toolbar">
+              <label className="pdf-select-all"><input type="checkbox" checked={allInfoPdfSelected} onChange={toggleAllInfoPdf}/><span>Select students</span></label>
+              <strong>{selectedPdfIds.length} of {activeModalStudents.length} selected</strong>
+            </div>
+            <div className="pdf-select-list">
+              {activeModalStudents.map(student=>{
+                const id=Number(student.id);
+                const checked=selectedPdfIds.includes(id);
+                return <label key={student.id} className={checked?'selected':''}>
+                  <input type="checkbox" checked={checked} onChange={()=>toggleInfoPdfStudent(id)} aria-label={`Include ${student.name} in the PDF`}/>
+                  <span className="pdf-select-avatar">{student.name?.charAt(0)?.toUpperCase()||'S'}</span>
+                  <span className="pdf-select-info"><strong>{student.name}</strong><small>Roll {student.roll_number||'—'} · {student.class_name||'Not assigned'} · {(student.subject_ids||[]).length?'Active':'Deactivated'}</small></span>
+                </label>;
+              })}
+            </div>
+          </div>
+        :
+          <div className="pdf-select-section">
+            <div className="pdf-step-summary"><strong>{selectedPdfIds.length} student{selectedPdfIds.length===1?'':'s'} selected</strong><span>Choose the fields (columns) to include in the PDF</span></div>
+            <div className="pdf-select-toolbar">
+              <label className="pdf-select-all"><input type="checkbox" checked={allInfoPdfFieldsSelected} onChange={toggleAllInfoPdfFields}/><span>Select all fields</span></label>
+              <strong>{selectedPdfFields.length} of {ALL_STUDENT_PDF_FIELDS.length} selected</strong>
+            </div>
+            <div className="pdf-field-grid">
+              {STUDENT_PDF_FIELDS.map(([key,label])=>{
+                const checked=selectedPdfFields.includes(key);
+                return <label key={key} className={checked?'selected':''}>
+                  <input type="checkbox" checked={checked} onChange={()=>toggleInfoPdfField(key)} aria-label={`Include ${label} column`}/>
+                  <span>{label}</span>
+                </label>;
+              })}
+            </div>
+          </div>}
+      </div>
+      <div className="modal-actions">
+        {pdfStep===1?<>
+          <button type="button" className="secondary" onClick={closeInfoPdfSelection} disabled={downloadingPdf}>Cancel</button>
+          <button type="button" className="primary" onClick={()=>{setError('');setPdfStep(2);}} disabled={!selectedPdfIds.length}>Next<ChevronRight size={16}/></button>
+        </>:<>
+          <button type="button" className="secondary" onClick={()=>{setError('');setPdfStep(1);}} disabled={downloadingPdf}>Back</button>
+          <button type="button" className="primary" onClick={downloadStudentInfoPdf} disabled={downloadingPdf||!selectedPdfFields.length}><Download size={15}/>{downloadingPdf?'Preparing...':`Download PDF (${selectedPdfIds.length} student${selectedPdfIds.length===1?'':'s'} · ${selectedPdfFields.length} field${selectedPdfFields.length===1?'':'s'})`}</button>
+        </>}
+      </div>
+    </section></div>}
   </>;
 }
 
