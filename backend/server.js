@@ -1455,35 +1455,91 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
         selectedSubjectName=subjects[0].name;
       }
       const subjectFilter=subjectNumber?' AND a.subject_id=?':'';
+      const formatMark=value=>{
+        const num=Number(value);
+        return Number.isInteger(num)?String(num):num.toFixed(2).replace(/\.?0+$/,'');
+      };
       title='Class Test Report';
       if(assessmentNumber){
         const assessmentParams=[assessmentNumber,classNumber];
         if(subjectNumber)assessmentParams.push(subjectNumber);
-        const [assessments]=await db.execute(`SELECT a.name,DATE_FORMAT(a.examination_date,'%Y-%m-%d') examination_date,a.total_marks,c.name class_name,c.section,s.name subject_name
+        const [assessments]=await db.execute(`SELECT a.name,a.subject_id,DATE_FORMAT(a.examination_date,'%Y-%m-%d') examination_date,a.total_marks,c.name class_name,c.section,s.name subject_name
           FROM assessments a JOIN classes c ON c.id=a.class_id JOIN subjects s ON s.id=a.subject_id
           WHERE a.id=? AND a.class_id=?${subjectFilter}`,assessmentParams);
         if(!assessments.length) return res.status(404).json({message:'Test not found for the selected class and subject'});
+        const assessment=assessments[0];
         const [records]=await db.execute(`SELECT st.roll_number,st.name,r.obtained_marks
           FROM students st LEFT JOIN results r ON r.student_id=st.id AND r.assessment_id=?
-          WHERE st.class_id=? AND st.status='active' ORDER BY st.roll_number`,[assessmentNumber,classNumber]);
-        const assessment=assessments[0];
+          WHERE st.class_id=? AND st.status='active'
+          AND EXISTS (SELECT 1 FROM student_subjects ss WHERE ss.student_id=st.id AND ss.subject_id=?)
+          ORDER BY st.roll_number,st.name`,[assessmentNumber,classNumber,assessment.subject_id]);
         subtitle=`${assessment.name} | ${assessment.subject_name} | ${assessment.class_name}${assessment.section?` - ${assessment.section}`:''}${assessment.examination_date?` | ${String(assessment.examination_date).slice(0,10)}`:''}`;
-        headers=['Roll No.','Student','Marks Obtained','Total Marks','Percentage'];
-        rows=records.map(record=>[record.roll_number,record.name,record.obtained_marks===null?'—':Number(record.obtained_marks),assessment.total_marks,record.obtained_marks===null?'—':`${(100*Number(record.obtained_marks)/Number(assessment.total_marks)).toFixed(1)}%`]);
+        headers=['Roll No.','Student',assessment.name,'Percentage'];
+        widths=[0.85,1.8,1.15,1];
+        rows=records.map(record=>[
+          record.roll_number,
+          record.name,
+          record.obtained_marks===null?'—':`${formatMark(record.obtained_marks)} / ${formatMark(assessment.total_marks)}`,
+          record.obtained_marks===null?'—':`${(100*Number(record.obtained_marks)/Number(assessment.total_marks)).toFixed(1)}%`
+        ]);
         filename=`class-test-${assessmentNumber}.pdf`;
       }else{
-        const allTestParams=[classNumber];
-        if(subjectNumber)allTestParams.push(subjectNumber);
-        const [records]=await db.execute(`SELECT st.roll_number,st.name,a.name test_name,s.name subject_name,a.total_marks,r.obtained_marks
+        const testParams=[classNumber];
+        if(subjectNumber)testParams.push(subjectNumber);
+        const [tests]=await db.execute(`SELECT a.id,a.name,a.total_marks,s.name subject_name,DATE_FORMAT(a.examination_date,'%Y-%m-%d') examination_date
           FROM assessments a JOIN subjects s ON s.id=a.subject_id
-          JOIN students st ON st.class_id=a.class_id AND st.status='active'
-          LEFT JOIN results r ON r.student_id=st.id AND r.assessment_id=a.id
           WHERE a.class_id=? AND a.status='published'${subjectFilter}
-          ORDER BY s.name,a.examination_date DESC,a.id DESC,st.roll_number`,allTestParams);
-        subtitle=`${classes[0].name}${classes[0].section?` - ${classes[0].section}`:''} | Subject: ${selectedSubjectName}`;
-        headers=['Roll No.','Student','Test','Subject','Marks Obtained','Total Marks','Percentage'];
-        rows=records.map(record=>[record.roll_number,record.name,record.test_name,record.subject_name,record.obtained_marks===null?'—':Number(record.obtained_marks),record.total_marks,record.obtained_marks===null?'—':`${(100*Number(record.obtained_marks)/Number(record.total_marks)).toFixed(1)}%`]);
+          ORDER BY ${subjectNumber?'a.examination_date ASC,a.id ASC':'s.name ASC,a.examination_date ASC,a.id ASC'}`,testParams);
+        const grandTotalMarks=tests.reduce((sum,test)=>sum+Number(test.total_marks||0),0);
+        subtitle=`${classes[0].name}${classes[0].section?` - ${classes[0].section}`:''} | Subject: ${selectedSubjectName} | Tests: ${tests.length} | Combined Total: ${formatMark(grandTotalMarks)}`;
         filename=`class-tests-${classNumber}${subjectNumber?`-subject-${subjectNumber}`:'-all-subjects'}.pdf`;
+        if(!tests.length){
+          headers=['Roll No.','Student','Total','Percentage'];
+          rows=[];
+          widths=[0.85,1.8,1.15,1];
+        }else{
+          const studentParams=[classNumber];
+          const studentSubjectFilter=subjectNumber?' AND EXISTS (SELECT 1 FROM student_subjects ss WHERE ss.student_id=st.id AND ss.subject_id=?)':'';
+          if(subjectNumber)studentParams.push(subjectNumber);
+          const [classStudents]=await db.execute(`SELECT st.id,st.roll_number,st.name
+            FROM students st
+            WHERE st.class_id=? AND st.status='active'${studentSubjectFilter}
+            ORDER BY st.roll_number,st.name`,studentParams);
+          const testIds=tests.map(test=>test.id);
+          const [resultRows]=await db.execute(`SELECT assessment_id,student_id,obtained_marks
+            FROM results WHERE assessment_id IN (${testIds.map(()=>'?').join(',')})`,testIds);
+          const marksByStudent=new Map();
+          resultRows.forEach(row=>{
+            const studentKey=Number(row.student_id);
+            if(!marksByStudent.has(studentKey)) marksByStudent.set(studentKey,new Map());
+            marksByStudent.get(studentKey).set(Number(row.assessment_id),Number(row.obtained_marks));
+          });
+          headers=[
+            'Roll No.',
+            'Student',
+            ...tests.map(test=>subjectNumber
+              ? test.name
+              : `${test.name}\n${test.subject_name}`),
+            'Total',
+            'Percentage'
+          ];
+          widths=[0.85,1.8,...tests.map(()=>1),1.15,1];
+          rows=classStudents.map(student=>{
+            const studentMarks=marksByStudent.get(Number(student.id))||new Map();
+            let totalObtained=0;
+            let hasAnyMark=false;
+            const testCells=tests.map(test=>{
+              if(!studentMarks.has(Number(test.id))) return '—';
+              const mark=studentMarks.get(Number(test.id));
+              totalObtained+=mark;
+              hasAnyMark=true;
+              return `${formatMark(mark)} / ${formatMark(test.total_marks)}`;
+            });
+            const totalCell=hasAnyMark?`${formatMark(totalObtained)} / ${formatMark(grandTotalMarks)}`:'—';
+            const percentCell=hasAnyMark&&grandTotalMarks>0?`${(100*totalObtained/grandTotalMarks).toFixed(1)}%`:'—';
+            return [student.roll_number,student.name,...testCells,totalCell,percentCell];
+          });
+        }
       }
     }else if(type==='student-test'){
       const id=Number(studentId);
