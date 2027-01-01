@@ -441,15 +441,26 @@ app.get('/api/dashboard', authenticate, authorize('admin'), async (req, res, nex
   } catch (error) { next(error); }
 });
 
-app.get('/api/classes', authenticate, authorize('admin'), async (req, res, next) => {
+app.get('/api/classes', authenticate, authorize('admin','teacher'), async (req, res, next) => {
   try {
+    let scopeClause='WHERE c.active=TRUE';
+    const params=[];
+    if(req.user.role==='teacher'){
+      scopeClause=`WHERE c.active=TRUE AND EXISTS (
+        SELECT 1 FROM teacher_subject_assignments tsa
+        JOIN subjects s ON s.id=tsa.subject_id AND s.class_id=c.id
+        JOIN teachers t ON t.id=tsa.teacher_id
+        WHERE t.user_id=? AND t.active=TRUE
+      )`;
+      params.push(req.user.id);
+    }
     const [rows] = await db.execute(`SELECT c.*, (SELECT COUNT(*) FROM students s WHERE s.class_id=c.id AND s.status='active') student_count
       FROM classes c
-      WHERE c.active=TRUE
+      ${scopeClause}
       ORDER BY
         CASE WHEN LOWER(c.name) LIKE '%year%' THEN 1 ELSE 0 END,
         CAST(c.name AS UNSIGNED),
-        c.name`);
+        c.name`, params);
     res.json(rows);
   } catch (error) { next(error); }
 });
@@ -549,13 +560,17 @@ app.delete('/api/classes/:id', authenticate, authorize('admin'), async (req, res
   }
 });
 
-app.get('/api/students', authenticate, authorize('admin'), async (req, res, next) => {
+app.get('/api/students', authenticate, authorize('admin','teacher'), async (req, res, next) => {
   try {
     let sql = `SELECT s.*, c.name AS class_name,
       u.email account_email,
       (SELECT JSON_ARRAYAGG(ss.subject_id) FROM student_subjects ss WHERE ss.student_id=s.id) AS subject_ids
       FROM students s LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=s.user_id WHERE 1=1`;
     const params = [];
+    if (req.user.role==='teacher') {
+      sql += ` AND EXISTS (SELECT 1 FROM teacher_subject_assignments tsa JOIN subjects sub ON sub.id=tsa.subject_id JOIN teachers t ON t.id=tsa.teacher_id WHERE t.user_id=? AND t.active=TRUE AND sub.class_id=s.class_id)`;
+      params.push(req.user.id);
+    }
     if (req.query.classId) { sql += ' AND s.class_id=?'; params.push(req.query.classId); }
     if (req.query.status) {
       if (!['active','inactive','completed'].includes(req.query.status)) return res.status(400).json({message:'Invalid student status filter'});
@@ -767,15 +782,24 @@ app.post('/api/students/:id/account', authenticate, authorize('admin'), async (r
   }catch(error){await connection.rollback();next(error);}finally{connection.release();}
 });
 
-app.get('/api/subjects', authenticate, authorize('admin','teacher'), async (req,res,next)=>{
+app.get('/api/subjects', authenticate, authorize('admin','teacher','student'), async (req,res,next)=>{
   try {
+    let classFilter='';
+    const params=[];
+    if(req.user.role==='student'){
+      const student=await findStudentForUser(db,req.user.id);
+      if(!student) return res.status(404).json({message:'Student profile not found'});
+      if(!student.class_id) return res.status(404).json({message:'The student is not assigned to a class'});
+      classFilter=' AND s.class_id=?';
+      params.push(student.class_id);
+    }
     const [rows]=await db.execute(`SELECT s.id,s.name,s.code,s.maximum_marks,s.class_id,
       c.id AS linked_class_id,
       CONCAT(c.name, IF(c.section IS NULL OR c.section='', '', CONCAT(' - ', c.section))) AS class_names
       FROM subjects s
       LEFT JOIN classes c ON c.id=s.class_id AND c.active=TRUE
-      WHERE s.active=TRUE AND s.class_id IS NOT NULL
-      ORDER BY s.name`);
+      WHERE s.active=TRUE AND s.class_id IS NOT NULL${classFilter}
+      ORDER BY s.name`,params);
     res.json(rows.map(row=>({...row,classIds:row.linked_class_id?[Number(row.linked_class_id)]:[],classNames:row.class_names||''})));
   } catch(error){next(error);}
 });
@@ -1164,15 +1188,25 @@ app.post('/api/attendance', authenticate, authorize('admin','teacher'), async (r
   } catch(error){await connection.rollback();next(error);} finally{connection.release();}
 });
 
-app.get('/api/assessments', authenticate, authorize('admin','teacher'), async (req,res,next)=>{
+app.get('/api/assessments', authenticate, authorize('admin','teacher','student'), async (req,res,next)=>{
   try {
-    const teacherFilter=req.user.role==='teacher'?`WHERE EXISTS (
-      SELECT 1 FROM teachers t
-      JOIN teacher_subject_assignments tsa ON tsa.teacher_id=t.id AND tsa.subject_id=a.subject_id
-      JOIN subjects s ON s.id=a.subject_id AND s.class_id=a.class_id
-      WHERE t.user_id=? AND t.active=TRUE
-    )`:'';
-    const params=req.user.role==='teacher'?[req.user.id]:[];
+    let scopeFilter='';
+    const params=[];
+    if(req.user.role==='teacher'){
+      scopeFilter=`WHERE EXISTS (
+        SELECT 1 FROM teachers t
+        JOIN teacher_subject_assignments tsa ON tsa.teacher_id=t.id AND tsa.subject_id=a.subject_id
+        JOIN subjects s ON s.id=a.subject_id AND s.class_id=a.class_id
+        WHERE t.user_id=? AND t.active=TRUE
+      )`;
+      params.push(req.user.id);
+    }else if(req.user.role==='student'){
+      const student=await findStudentForUser(db,req.user.id);
+      if(!student) return res.status(404).json({message:'Student profile not found'});
+      if(!student.class_id) return res.status(400).json({message:'The student is not assigned to a class'});
+      scopeFilter=`WHERE a.status='published' AND a.class_id=?`;
+      params.push(student.class_id);
+    }
     const [rows]=await db.execute(`SELECT a.*,c.name class_name,s.name subject_name,
       (SELECT COUNT(*) FROM students st
        JOIN student_subjects ss ON ss.student_id=st.id AND ss.subject_id=a.subject_id
@@ -1182,7 +1216,7 @@ app.get('/api/assessments', authenticate, authorize('admin','teacher'), async (r
        JOIN student_subjects ss ON ss.student_id=st.id AND ss.subject_id=a.subject_id
        WHERE r.assessment_id=a.id AND st.class_id=a.class_id AND st.status='active') entered_result_count
       FROM assessments a JOIN classes c ON c.id=a.class_id JOIN subjects s ON s.id=a.subject_id
-      ${teacherFilter} ORDER BY a.examination_date DESC,a.id DESC`,params);
+      ${scopeFilter} ORDER BY a.examination_date DESC,a.id DESC`,params);
     res.json(rows);
   } catch(error){next(error);}
 });
@@ -1392,23 +1426,46 @@ const STUDENT_REPORT_FIELDS=[
   {key:'status',label:'Status',width:1.3,get:record=>Number(record.subject_count)>0?'Active':'Deactivated'}
 ];
 
-app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,next)=>{
+app.get('/api/reports/pdf', authenticate, authorize('admin','teacher','student'), async (req,res,next)=>{
   try{
-    const {type,classId,studentId,assessmentId,subjectId,subjectIds,studentIds,fields,status}=req.query;
+    const {type,classId,assessmentId,assessmentIds,subjectId,subjectIds,studentIds,fields,status}=req.query;
+    const role=req.user.role;
+    const allowedTypes=role==='admin'?null
+      :role==='teacher'?['class-attendance','student-attendance','class-test','student-test']
+      :['student-attendance','student-test'];
+    if(allowedTypes&&!allowedTypes.includes(type)) return res.status(403).json({message:'Permission denied'});
+    let studentId=req.query.studentId;
+    let ownStudent=null;
+    if(role==='student'){
+      ownStudent=await findStudentForUser(db,req.user.id);
+      if(!ownStudent) return res.status(404).json({message:'Student profile not found'});
+      studentId=String(ownStudent.id);
+    }
     let title='';
     let subtitle='';
     let headers=[];
     let rows=[];
     let filename='';
     let widths=null;
+    let headerFields=null;
+    let summary=null;
+    let footer=false;
     const rawSubjectIds=String(subjectIds||'').split(',').filter(Boolean).map(Number);
     const requestedSubjectIds=[...new Set(rawSubjectIds)];
+    if(role==='student'&&type==='student-attendance'&&!requestedSubjectIds.length&&ownStudent&&ownStudent.class_id){
+      const [ownSubjects]=await db.execute('SELECT id FROM subjects WHERE class_id=? AND active=TRUE',[ownStudent.class_id]);
+      requestedSubjectIds.push(...ownSubjects.map(subject=>subject.id));
+    }
     if((type==='class-attendance'||type==='student-attendance')&&(!requestedSubjectIds.length||requestedSubjectIds.length>100||rawSubjectIds.some(id=>!Number.isInteger(id)||id<=0))) return res.status(400).json({message:'Select valid subjects'});
+    const rawAssessmentIds=String(assessmentIds||assessmentId||'').split(',').filter(Boolean).map(Number);
+    const requestedAssessmentIds=[...new Set(rawAssessmentIds)];
+    if((type==='class-test'||type==='student-test')&&(requestedAssessmentIds.length>500||rawAssessmentIds.some(id=>!Number.isInteger(id)||id<=0))) return res.status(400).json({message:'Select valid tests'});
     if(type==='class-attendance'){
       const id=Number(classId);
       if(!Number.isInteger(id)||id<=0) return res.status(400).json({message:'Select a class'});
       const [classes]=await db.execute('SELECT name,section FROM classes WHERE id=? AND active=TRUE',[id]);
       if(!classes.length) return res.status(404).json({message:'Class not found'});
+      if(role==='teacher'&&!await teacherMayUseClass(db,req.user.id,id)) return res.status(403).json({message:'Permission denied'});
       const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s
         WHERE s.class_id=? AND s.active=TRUE AND s.id IN (${requestedSubjectIds.map(()=>'?').join(',')}) ORDER BY s.name`,[id,...requestedSubjectIds]);
       if(subjects.length!==requestedSubjectIds.length) return res.status(400).json({message:'Select subjects assigned to the selected class'});
@@ -1420,9 +1477,14 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
         WHERE s.class_id=? AND s.status='active'
         GROUP BY s.id,s.roll_number,s.name ORDER BY s.roll_number`,[id]);
       title='Class Attendance Report';
-      subtitle=`${classes[0].name}${classes[0].section?` - ${classes[0].section}`:''} | Subjects: ${subjects.map(subject=>subject.name).join(', ')} | Attendance is class-wide`;
-      headers=['Roll No.','Student','Present','Absent','Leave','Attendance'];
-      rows=records.map(record=>[record.roll_number,record.name,record.present_count,record.absent_count,record.leave_count,record.marked_days?`${(100*Number(record.present_count)/Number(record.marked_days)).toFixed(1)}%`:'—']);
+      subtitle=`${classes[0].name}${classes[0].section?` - ${classes[0].section}`:''} | Subjects: ${subjects.map(subject=>subject.name).join(', ')} | Attendance is class-wide | Pass mark: 40%`;
+      headers=['Roll No.','Student','Present','Absent','Leave','Attendance','Status'];
+      widths=[0.85,1.8,0.85,0.85,0.85,1,0.8];
+      rows=records.map(record=>{
+        if(!record.marked_days) return [record.roll_number,record.name,record.present_count,record.absent_count,record.leave_count,'—','—'];
+        const pct=100*Number(record.present_count)/Number(record.marked_days);
+        return [record.roll_number,record.name,record.present_count,record.absent_count,record.leave_count,`${pct.toFixed(1)}%`,pct<40?'Fail':'Pass'];
+      });
       filename=`class-attendance-${id}.pdf`;
     }else if(type==='student-attendance'){
       const id=Number(studentId);
@@ -1430,6 +1492,7 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
       const [students]=await db.execute(`SELECT s.name,s.roll_number,s.class_id,c.name class_name FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE s.id=?`,[id]);
       if(!students.length) return res.status(404).json({message:'Student not found'});
       if(!students[0].class_id) return res.status(400).json({message:'The student is not assigned to a class'});
+      if(role==='teacher'&&!await teacherMayUseClass(db,req.user.id,students[0].class_id)) return res.status(403).json({message:'Permission denied'});
       const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s
         WHERE s.class_id=? AND s.active=TRUE AND s.id IN (${requestedSubjectIds.map(()=>'?').join(',')}) ORDER BY s.name`,[students[0].class_id,...requestedSubjectIds]);
       if(subjects.length!==requestedSubjectIds.length) return res.status(400).json({message:"Select subjects assigned to the student's class"});
@@ -1441,13 +1504,26 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
       filename=`student-attendance-${id}.pdf`;
     }else if(type==='class-test'){
       const classNumber=Number(classId);
-      const assessmentNumber=assessmentId?Number(assessmentId):null;
-      if(!Number.isInteger(classNumber)||classNumber<=0||assessmentId&&(!Number.isInteger(assessmentNumber)||assessmentNumber<=0)) return res.status(400).json({message:'Select a class and a valid test'});
+      const assessmentNumber=requestedAssessmentIds.length===1?requestedAssessmentIds[0]:null;
+      if(!Number.isInteger(classNumber)||classNumber<=0) return res.status(400).json({message:'Select a class and a valid test'});
       const subjectNumber=subjectId?Number(subjectId):null;
       if(subjectId&&(!Number.isInteger(subjectNumber)||subjectNumber<=0)) return res.status(400).json({message:'Select a valid subject'});
       let selectedSubjectName='All subjects';
       const [classes]=await db.execute('SELECT name,section FROM classes WHERE id=? AND active=TRUE',[classNumber]);
       if(!classes.length) return res.status(404).json({message:'Class not found'});
+      if(role==='teacher'){
+        if(!await teacherMayUseClass(db,req.user.id,classNumber)) return res.status(403).json({message:'Permission denied'});
+        if(subjectNumber&&!await teacherMayUseAssessment(db,req.user.id,classNumber,subjectNumber)) return res.status(403).json({message:'Permission denied'});
+        if(requestedAssessmentIds.length){
+          const ownedPlaceholders=requestedAssessmentIds.map(()=>'?').join(',');
+          const [owned]=await db.execute(`SELECT a.id FROM assessments a
+            JOIN teacher_subject_assignments tsa ON tsa.subject_id=a.subject_id
+            JOIN teachers t ON t.id=tsa.teacher_id
+            WHERE t.user_id=? AND t.active=TRUE AND a.class_id=? AND a.id IN (${ownedPlaceholders})`,
+            [req.user.id,classNumber,...requestedAssessmentIds]);
+          if(owned.length!==requestedAssessmentIds.length) return res.status(403).json({message:'Permission denied'});
+        }
+      }
       if(subjectNumber){
         const [subjects]=await db.execute(`SELECT s.id,s.name FROM subjects s
           WHERE s.class_id=? AND s.id=? AND s.active=TRUE`,[classNumber,subjectNumber]);
@@ -1459,6 +1535,7 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
         const num=Number(value);
         return Number.isInteger(num)?String(num):num.toFixed(2).replace(/\.?0+$/,'');
       };
+      const passFailStatus=percentage=>percentage<40?'Fail':'Pass';
       title='Class Test Report';
       if(assessmentNumber){
         const assessmentParams=[assessmentNumber,classNumber];
@@ -1473,30 +1550,39 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
           WHERE st.class_id=? AND st.status='active'
           AND EXISTS (SELECT 1 FROM student_subjects ss WHERE ss.student_id=st.id AND ss.subject_id=?)
           ORDER BY st.roll_number,st.name`,[assessmentNumber,classNumber,assessment.subject_id]);
-        subtitle=`${assessment.name} | ${assessment.subject_name} | ${assessment.class_name}${assessment.section?` - ${assessment.section}`:''}${assessment.examination_date?` | ${String(assessment.examination_date).slice(0,10)}`:''}`;
-        headers=['Roll No.','Student',assessment.name,'Percentage'];
-        widths=[0.85,1.8,1.15,1];
-        rows=records.map(record=>[
-          record.roll_number,
-          record.name,
-          record.obtained_marks===null?'—':`${formatMark(record.obtained_marks)} / ${formatMark(assessment.total_marks)}`,
-          record.obtained_marks===null?'—':`${(100*Number(record.obtained_marks)/Number(assessment.total_marks)).toFixed(1)}%`
-        ]);
+        subtitle=`${assessment.name} | ${assessment.subject_name} | ${assessment.class_name}${assessment.section?` - ${assessment.section}`:''}${assessment.examination_date?` | ${String(assessment.examination_date).slice(0,10)}`:''} | Pass mark: 40%`;
+        headers=['Roll No.','Student',assessment.name,'Percentage','Status'];
+        widths=[0.85,1.8,1.15,0.95,0.8];
+        rows=records.map(record=>{
+          if(record.obtained_marks===null) return [record.roll_number,record.name,'—','—','—'];
+          const pct=100*Number(record.obtained_marks)/Number(assessment.total_marks);
+          return [
+            record.roll_number,
+            record.name,
+            `${formatMark(record.obtained_marks)} / ${formatMark(assessment.total_marks)}`,
+            `${pct.toFixed(1)}%`,
+            passFailStatus(pct)
+          ];
+        });
         filename=`class-test-${assessmentNumber}.pdf`;
       }else{
         const testParams=[classNumber];
         if(subjectNumber)testParams.push(subjectNumber);
+        const assessmentFilter=requestedAssessmentIds.length?` AND a.id IN (${requestedAssessmentIds.map(()=>'?').join(',')})`:'';
+        if(requestedAssessmentIds.length)testParams.push(...requestedAssessmentIds);
+        const teacherSubjectFilter=role==='teacher'?' AND EXISTS (SELECT 1 FROM teacher_subject_assignments tsa JOIN teachers t ON t.id=tsa.teacher_id WHERE t.user_id=? AND t.active=TRUE AND tsa.subject_id=a.subject_id)':'';
+        if(role==='teacher')testParams.push(req.user.id);
         const [tests]=await db.execute(`SELECT a.id,a.name,a.total_marks,s.name subject_name,DATE_FORMAT(a.examination_date,'%Y-%m-%d') examination_date
           FROM assessments a JOIN subjects s ON s.id=a.subject_id
-          WHERE a.class_id=? AND a.status='published'${subjectFilter}
+          WHERE a.class_id=? AND a.status='published'${subjectFilter}${assessmentFilter}${teacherSubjectFilter}
           ORDER BY ${subjectNumber?'a.examination_date ASC,a.id ASC':'s.name ASC,a.examination_date ASC,a.id ASC'}`,testParams);
         const grandTotalMarks=tests.reduce((sum,test)=>sum+Number(test.total_marks||0),0);
-        subtitle=`${classes[0].name}${classes[0].section?` - ${classes[0].section}`:''} | Subject: ${selectedSubjectName} | Tests: ${tests.length} | Combined Total: ${formatMark(grandTotalMarks)}`;
+        subtitle=`${classes[0].name}${classes[0].section?` - ${classes[0].section}`:''} | Subject: ${selectedSubjectName} | Tests: ${tests.length} | Combined Total: ${formatMark(grandTotalMarks)} | Pass mark: 40%`;
         filename=`class-tests-${classNumber}${subjectNumber?`-subject-${subjectNumber}`:'-all-subjects'}.pdf`;
         if(!tests.length){
-          headers=['Roll No.','Student','Total','Percentage'];
+          headers=['Roll No.','Student','Total','Percentage','Status'];
           rows=[];
-          widths=[0.85,1.8,1.15,1];
+          widths=[0.85,1.8,1.15,0.95,0.8];
         }else{
           const studentParams=[classNumber];
           const studentSubjectFilter=subjectNumber?' AND EXISTS (SELECT 1 FROM student_subjects ss WHERE ss.student_id=st.id AND ss.subject_id=?)':'';
@@ -1521,9 +1607,10 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
               ? test.name
               : `${test.name}\n${test.subject_name}`),
             'Total',
-            'Percentage'
+            'Percentage',
+            'Status'
           ];
-          widths=[0.85,1.8,...tests.map(()=>1),1.15,1];
+          widths=[0.85,1.8,...tests.map(()=>1),1.15,0.95,0.8];
           rows=classStudents.map(student=>{
             const studentMarks=marksByStudent.get(Number(student.id))||new Map();
             let totalObtained=0;
@@ -1535,32 +1622,82 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
               hasAnyMark=true;
               return `${formatMark(mark)} / ${formatMark(test.total_marks)}`;
             });
+            const pct=hasAnyMark&&grandTotalMarks>0?100*totalObtained/grandTotalMarks:null;
             const totalCell=hasAnyMark?`${formatMark(totalObtained)} / ${formatMark(grandTotalMarks)}`:'—';
-            const percentCell=hasAnyMark&&grandTotalMarks>0?`${(100*totalObtained/grandTotalMarks).toFixed(1)}%`:'—';
-            return [student.roll_number,student.name,...testCells,totalCell,percentCell];
+            const percentCell=pct!==null?`${pct.toFixed(1)}%`:'—';
+            const statusCell=pct!==null?passFailStatus(pct):'—';
+            return [student.roll_number,student.name,...testCells,totalCell,percentCell,statusCell];
           });
         }
       }
     }else if(type==='student-test'){
       const id=Number(studentId);
-      const assessmentNumber=assessmentId?Number(assessmentId):null;
-      if(!Number.isInteger(id)||id<=0||assessmentId&&(!Number.isInteger(assessmentNumber)||assessmentNumber<=0)) return res.status(400).json({message:'Select a student and a valid test'});
+      if(!Number.isInteger(id)||id<=0) return res.status(400).json({message:'Select a student and a valid test'});
       const subjectNumber=subjectId?Number(subjectId):null;
       if(subjectId&&(!Number.isInteger(subjectNumber)||subjectNumber<=0)) return res.status(400).json({message:'Select a valid subject'});
-      const [students]=await db.execute('SELECT name,roll_number FROM students WHERE id=?',[id]);
+      const [students]=await db.execute(`SELECT s.name,s.roll_number,s.class_id,c.name class_name,c.section FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE s.id=?`,[id]);
       if(!students.length) return res.status(404).json({message:'Student not found'});
+      if(role==='teacher'){
+        if(!students[0].class_id) return res.status(400).json({message:'The student is not assigned to a class'});
+        if(!await teacherMayUseClass(db,req.user.id,students[0].class_id)) return res.status(403).json({message:'Permission denied'});
+        if(subjectNumber&&!await teacherMayUseAssessment(db,req.user.id,students[0].class_id,subjectNumber)) return res.status(403).json({message:'Permission denied'});
+        if(requestedAssessmentIds.length){
+          const ownedPlaceholders=requestedAssessmentIds.map(()=>'?').join(',');
+          const [owned]=await db.execute(`SELECT a.id FROM assessments a
+            JOIN teacher_subject_assignments tsa ON tsa.subject_id=a.subject_id
+            JOIN teachers t ON t.id=tsa.teacher_id
+            WHERE t.user_id=? AND t.active=TRUE AND a.class_id=? AND a.id IN (${ownedPlaceholders})`,
+            [req.user.id,students[0].class_id,...requestedAssessmentIds]);
+          if(owned.length!==requestedAssessmentIds.length) return res.status(403).json({message:'Permission denied'});
+        }
+      }
+      const formatMark=value=>{
+        const num=Number(value);
+        return Number.isInteger(num)?String(num):num.toFixed(2).replace(/\.?0+$/,'');
+      };
+      const passFailStatus=percentage=>percentage<40?'Fail':'Pass';
       const params=[id];
       let assessmentFilter='';
-      if(assessmentNumber){assessmentFilter=' AND a.id=?';params.push(assessmentNumber);}
+      if(requestedAssessmentIds.length){assessmentFilter=` AND a.id IN (${requestedAssessmentIds.map(()=>'?').join(',')})`;params.push(...requestedAssessmentIds);}
       if(subjectNumber){assessmentFilter+=' AND a.subject_id=?';params.push(subjectNumber);}
       const [records]=await db.execute(`SELECT a.name assessment_name,DATE_FORMAT(a.examination_date,'%Y-%m-%d') examination_date,a.total_marks,s.name subject_name,c.name class_name,r.obtained_marks
         FROM results r JOIN assessments a ON a.id=r.assessment_id JOIN subjects s ON s.id=a.subject_id JOIN classes c ON c.id=a.class_id
         WHERE r.student_id=?${assessmentFilter} ORDER BY a.examination_date DESC,a.id DESC`,params);
       title='Student Test Report';
-      subtitle=`${students[0].name} (${students[0].roll_number})`;
-      headers=['Test','Subject','Class','Date','Marks','Total','Percentage'];
-      rows=records.map(record=>[record.assessment_name,record.subject_name,record.class_name,record.examination_date?String(record.examination_date).slice(0,10):'—',Number(record.obtained_marks),Number(record.total_marks),`${(100*Number(record.obtained_marks)/Number(record.total_marks)).toFixed(1)}%`]);
-      filename=`student-tests-${id}.pdf`;
+      subtitle=`Pass mark: 40% | Tests included: ${records.length}`;
+      headerFields=[
+        {label:'Roll Number',value:students[0].roll_number||'—'},
+        {label:'Name',value:students[0].name||'—'},
+        {label:'Class',value:students[0].class_name?`${students[0].class_name}${students[0].section?` - ${students[0].section}`:''}`:'Not assigned'}
+      ];
+      headers=['Test','Subject','Class','Date','Marks','Percentage','Status'];
+      widths=[1.5,1.1,0.9,1.0,1.0,0.9,0.8];
+      rows=records.map(record=>{
+        const pct=100*Number(record.obtained_marks)/Number(record.total_marks);
+        return [
+          record.assessment_name,
+          record.subject_name,
+          record.class_name,
+          record.examination_date?String(record.examination_date).slice(0,10):'—',
+          `${formatMark(record.obtained_marks)} / ${formatMark(record.total_marks)}`,
+          `${pct.toFixed(1)}%`,
+          passFailStatus(pct)
+        ];
+      });
+      if(records.length){
+        const totalObtained=records.reduce((sum,record)=>sum+Number(record.obtained_marks||0),0);
+        const totalMarks=records.reduce((sum,record)=>sum+Number(record.total_marks||0),0);
+        const overallPct=totalMarks>0?100*totalObtained/totalMarks:null;
+        summary={
+          total:`${formatMark(totalObtained)} / ${formatMark(totalMarks)}`,
+          percentage:overallPct!==null?`${overallPct.toFixed(1)}%`:'—',
+          status:overallPct!==null?passFailStatus(overallPct):'—'
+        };
+        footer=true;
+      }
+      const safeName=String(students[0].name||'student').trim().replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'student';
+      const safeRoll=String(students[0].roll_number||'').trim().replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+      filename=`student-test-${safeName}${safeRoll?`-${safeRoll}`:''}.pdf`;
     }else if(type==='students'){
       const requestedIds=[...new Set(String(studentIds||'').split(',').filter(Boolean).map(Number))];
       if(requestedIds.length>500||requestedIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid students'});
@@ -1699,7 +1836,7 @@ app.get('/api/reports/pdf', authenticate, authorize('admin'), async (req,res,nex
     }else{
       return res.status(400).json({message:'Select a supported report type'});
     }
-    sendPdfReport(res,{title,subtitle,headers,rows,filename,widths});
+    sendPdfReport(res,{title,subtitle,headers,rows,filename,widths,fields:headerFields,summary,footer});
   }catch(error){next(error);}
 });
 

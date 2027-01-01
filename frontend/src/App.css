@@ -441,6 +441,12 @@
 .report-filter-grid .report-subject-checks input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--blue)}
 .report-subject-checks p,.report-subject-checks small{display:block;margin:0;color:var(--muted);font-size:11px}
 .report-subject-checks small{margin-top:9px}
+.report-check-actions{display:flex;align-items:center;gap:8px;margin-bottom:9px;flex-wrap:wrap}
+.report-subject-checks>div.report-check-actions{gap:8px}
+.report-check-actions span{color:var(--muted);font-size:11px;font-weight:600}
+.report-check-btn{border:1px solid var(--line);background:#fff;color:var(--blue);border-radius:7px;padding:5px 11px;font-size:11px;font-weight:700;cursor:pointer}
+.report-check-btn:hover:not(:disabled){background:#f4f7ff;border-color:var(--blue)}
+.report-check-btn:disabled{opacity:.5;cursor:not-allowed;color:var(--muted)}
 @media(max-width:600px){
   .profile-details-card{padding:16px}
   .profile-information-grid{grid-template-columns:1fr}

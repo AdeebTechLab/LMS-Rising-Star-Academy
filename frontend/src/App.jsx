@@ -156,10 +156,10 @@ function App() {
   ];
   const teacherItems = [
     ['Dashboard', LayoutDashboard], ['My Classes', School], ['My Students', Users], ['Upload Results', ClipboardList],
-    ['My Results', FileBarChart], ['My Profile', Users]
+    ['My Results', FileBarChart], ['Report PDF', FileBarChart], ['My Profile', Users]
   ];
   const studentItems = [
-    ['Dashboard', LayoutDashboard], ['My Attendance', CalendarCheck], ['My Fees', WalletCards], ['My Results', FileBarChart], ['My Profile', Users]
+    ['Dashboard', LayoutDashboard], ['My Attendance', CalendarCheck], ['My Fees', WalletCards], ['My Results', FileBarChart], ['Report PDF', FileBarChart], ['My Profile', Users]
   ];
   const items = auth.user.role === 'admin' ? adminItems : auth.user.role === 'student' ? studentItems : teacherItems.filter(([label])=>label!=='Upload Results'||teacherCanUploadResults);
   const visiblePage=auth.user.role==='teacher'&&page==='Upload Results'&&!teacherCanUploadResults?'My Results':page;
@@ -220,13 +220,13 @@ function App() {
           {visiblePage === 'Teachers' && <Teachers />}
           {visiblePage === 'Fees' && <Fees />}
           {visiblePage === 'Expenses' && <FinancialManagement />}
-          {visiblePage === 'Report PDF' && <FinancialReports />}
           {visiblePage === 'My Classes' && <TeacherClasses />}
           {visiblePage === 'My Students' && auth.user.role==='teacher' && <TeacherStudents />}
           {visiblePage === 'Upload Results' && <TeacherResults />}
           {visiblePage === 'My Results' && <TeacherMyResults role={auth.user.role} />}
           {visiblePage === 'My Profile' && <Profile user={auth.user} onUserUpdated={updateAuthUser} />}
           </>}
+          {visiblePage === 'Report PDF' && <FinancialReports role={auth.user.role} />}
         </div>
       </main>
     </div>
@@ -444,7 +444,7 @@ function Dashboard({ role, onOpenStudents, onOpenUploadResults, onOpenMyClasses 
   const chart = (data.monthlyFees || []).map((item, i) => ({ name:item.month_name, fees:Number(item.total), expenses:Number(data.monthlyExpenses?.[i]?.total || 0) }));
   return (
     <>
-      <div className="welcome-row"><div><span>Overview</span><h1>Good morning, Administrator</h1></div><button className="primary"><Download size={17}/> Generate Report</button></div>
+      <div className="welcome-row"><div><span>Overview</span><h1>Good morning, Administrator</h1></div></div>
       <div className="stat-grid">
         {cards.map(([title,value,Icon,color]) => <div className="stat-card" key={title}><div className={`stat-icon ${color}`}><Icon size={21}/></div><div><span>{title}</span><strong>{Number(value).toLocaleString()}</strong></div><MoreHorizontal size={18}/></div>)}
       </div>
@@ -1460,10 +1460,13 @@ function FinancialManagement(){
   </>;
 }
 
-function FinancialReports(){
+function FinancialReports({role='admin'}){
+  const isAdmin=role==='admin';
+  const isStudent=role==='student';
   const [reportCategory,setReportCategory]=useState('');
   const [reportScope,setReportScope]=useState('');
-  const reportType=reportCategory&&reportScope?`${reportScope}-${reportCategory}`:'';
+  const effectiveScope=isStudent?'student':reportScope;
+  const reportType=reportCategory&&effectiveScope?`${effectiveScope}-${reportCategory}`:'';
   const [classes,setClasses]=useState([]);
   const [allStudents,setAllStudents]=useState([]);
   const [subjects,setSubjects]=useState([]);
@@ -1474,7 +1477,7 @@ function FinancialReports(){
   const [selectedSubjectIds,setSelectedSubjectIds]=useState([]);
   const [studentSearch,setStudentSearch]=useState('');
   const [studentPickerOpen,setStudentPickerOpen]=useState(false);
-  const [assessmentId,setAssessmentId]=useState('');
+  const [selectedTestIds,setSelectedTestIds]=useState([]);
   const [error,setError]=useState('');
   const [loadingOptions,setLoadingOptions]=useState(true);
   const [generating,setGenerating]=useState(false);
@@ -1485,16 +1488,23 @@ function FinancialReports(){
   const [selectedPdfFields,setSelectedPdfFields]=useState(ALL_STUDENT_PDF_FIELDS);
   const [downloadingPdf,setDownloadingPdf]=useState(false);
   useEffect(()=>{
-    Promise.all([api.get('/classes'),api.get('/students'),api.get('/assessments'),api.get('/subjects')])
-      .then(([classResponse,studentResponse,assessmentResponse,subjectResponse])=>{
-        setClasses(classResponse.data);
-        setAllStudents(studentResponse.data);
-        setAssessments(assessmentResponse.data);
-        setSubjects(subjectResponse.data);
-      })
+    const loadOptions=isStudent
+      ? Promise.all([api.get('/assessments'),api.get('/subjects')])
+          .then(([assessmentResponse,subjectResponse])=>{
+            setAssessments(assessmentResponse.data);
+            setSubjects(subjectResponse.data);
+          })
+      : Promise.all([api.get('/classes'),api.get('/students'),api.get('/assessments'),api.get('/subjects')])
+          .then(([classResponse,studentResponse,assessmentResponse,subjectResponse])=>{
+            setClasses(classResponse.data);
+            setAllStudents(studentResponse.data);
+            setAssessments(assessmentResponse.data);
+            setSubjects(subjectResponse.data);
+          });
+    loadOptions
       .catch(e=>setError(appError(e)))
       .finally(()=>setLoadingOptions(false));
-  },[]);
+  },[isStudent]);
   const students=allStudents.filter(student=>student.status==='active');
   const availableAssessments=assessments.filter(a=>a.status==='published');
   const classAssessments=availableAssessments.filter(a=>String(a.class_id)===classId);
@@ -1518,6 +1528,15 @@ function FinancialReports(){
   useEffect(()=>{
     setSelectedSubjectIds(subjectOptionKey?subjectOptionKey.split(','):[]);
   },[subjectOptionKey]);
+  const testOptions=reportType==='class-test'?filteredClassAssessments:reportType==='student-test'?filteredStudentAssessments:[];
+  const testOptionKey=testOptions.map(assessment=>assessment.id).join(',');
+  useEffect(()=>{
+    setSelectedTestIds(testOptionKey?testOptionKey.split(','):[]);
+  },[testOptionKey]);
+  const toggleTestId=id=>setSelectedTestIds(current=>current.includes(String(id))?current.filter(item=>item!==String(id)):[...current,String(id)]);
+  const allTestsSelected=testOptions.length>0&&testOptions.every(test=>selectedTestIds.includes(String(test.id)));
+  const selectAllTests=()=>setSelectedTestIds(testOptions.map(test=>String(test.id)));
+  const clearAllTests=()=>setSelectedTestIds([]);
   const isStudentActive=student=>(student.subject_ids||[]).length>0;
   const activeInfoCount=allStudents.filter(isStudentActive).length;
   const inactiveInfoCount=allStudents.length-activeInfoCount;
@@ -1576,7 +1595,7 @@ function FinancialReports(){
   const downloadReport=async event=>{
     event.preventDefault();
     if(!reportCategory){setError('Select a report type (Attendance, Test, or Personal Information)');return;}
-    if(!reportScope){setError('Select Class or Student');return;}
+    if(!isStudent&&!reportScope){setError('Select Class or Student');return;}
     if(reportType==='student-info'){
       if(loadingOptions) return;
       if(!studentStatusFilter){
@@ -1605,13 +1624,17 @@ function FinancialReports(){
       setPdfSelectOpen(true);
       return;
     }
-    if(studentReport&&!studentId){
+    if(studentReport&&!isStudent&&!studentId){
       setError('Choose a student from the search results');
       setStudentPickerOpen(true);
       return;
     }
-    if(dateReport&&!selectedSubjectIds.length){
+    if(dateReport&&!isStudent&&!selectedSubjectIds.length){
       setError('Select at least one subject');
+      return;
+    }
+    if((reportType==='class-test'||reportType==='student-test')&&testOptions.length&&!selectedTestIds.length){
+      setError('Select at least one test');
       return;
     }
     setError('');
@@ -1621,18 +1644,18 @@ function FinancialReports(){
       if(reportType==='class-attendance'){
         Object.assign(params,{classId,subjectIds:selectedSubjectIds.join(',')});
       }else if(reportType==='student-attendance'){
-        Object.assign(params,{studentId,subjectIds:selectedSubjectIds.join(',')});
+        if(!isStudent)Object.assign(params,{studentId,subjectIds:selectedSubjectIds.join(',')});
       }else if(reportType==='class-test'){
         Object.assign(params,{classId});
-        if(assessmentId)params.assessmentId=assessmentId;
+        if(selectedTestIds.length)params.assessmentIds=selectedTestIds.join(',');
         if(testSubjectId)params.subjectId=testSubjectId;
       }else if(reportType==='class-info'){
         params.type='classes';
         if(classId)params.classId=classId;
         if(testSubjectId)params.subjectId=testSubjectId;
       }else{
-        Object.assign(params,{studentId});
-        if(assessmentId) params.assessmentId=assessmentId;
+        if(!isStudent)params.studentId=studentId;
+        if(selectedTestIds.length) params.assessmentIds=selectedTestIds.join(',');
         if(testSubjectId)params.subjectId=testSubjectId;
       }
       const response=await api.get('/reports/pdf',{params,responseType:'blob'});
@@ -1660,13 +1683,13 @@ function FinancialReports(){
     <section className="panel report-builder">
       <div className="report-builder-heading"><FileBarChart size={22}/><div><strong>PDF Report</strong><span>Choose the report, apply filters, and download it.</span></div></div>
       <form className="form-grid report-filter-grid" onSubmit={downloadReport}>
-        <label>Report Type<select aria-label="Report Type" value={reportCategory} onChange={e=>{setReportCategory(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setAssessmentId('');setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
+        <label>Report Type<select aria-label="Report Type" value={reportCategory} onChange={e=>{setReportCategory(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setSelectedTestIds([]);setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
           <option value="">Select report type</option>
           <option value="attendance">Attendance</option>
           <option value="test">Test</option>
-          <option value="info">Personal Information</option>
+          {isAdmin&&<option value="info">Personal Information</option>}
         </select></label>
-        {reportCategory&&<label>Report For<select aria-label="Report For" value={reportScope} onChange={e=>{setReportScope(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setAssessmentId('');setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
+        {reportCategory&&!isStudent&&<label>Report For<select aria-label="Report For" value={reportScope} onChange={e=>{setReportScope(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setSelectedTestIds([]);setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
           <option value="">Select class or student</option>
           <option value="class">Class</option>
           <option value="student">Student</option>
@@ -1674,20 +1697,32 @@ function FinancialReports(){
         {reportType==='student-info'&&<label>Student Status<select aria-label="Filter student information report by status" value={studentStatusFilter} onChange={e=>{setStudentStatusFilter(e.target.value);setPdfSelectOpen(false);setError('');}} required><option value="">Select status</option><option value="active">{loadingOptions?'Active':`Active (${activeInfoCount})`}</option><option value="inactive">{loadingOptions?'Deactivated':`Deactivated (${inactiveInfoCount})`}</option><option value="all">{loadingOptions?'All (Active & Deactivated)':`All (Active & Deactivated) (${allStudents.length})`}</option></select></label>}
         {reportType==='class-info'&&<label>Class<select value={classId} onChange={e=>{setClassId(e.target.value);setTestSubjectId('');setPdfSelectOpen(false);setError('');}}><option value="">All classes</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?` - ${c.section}`:''}</option>)}</select></label>}
         {reportType==='class-info'&&<label>Subject<select aria-label="Filter class information by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setPdfSelectOpen(false);setError('');}} disabled={!classId}><option value="">All subjects</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
-        {classReport&&<label>Class<select value={classId} onChange={e=>{setClassId(e.target.value);setTestSubjectId('');setAssessmentId('');}} required><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?` - ${c.section}`:''}</option>)}</select></label>}
-        {studentReport&&<label className="student-report-picker"><span>Search student</span><div className="student-report-search-wrap"><Search size={15}/><input type="search" aria-label="Search student by name or roll number" aria-autocomplete="list" aria-expanded={studentPickerOpen} value={studentPickerOpen?studentSearch:selectedStudent?`${selectedStudent.roll_number} - ${selectedStudent.name}`:studentSearch} onFocus={()=>{setStudentSearch('');setStudentPickerOpen(true);}} onBlur={()=>setStudentPickerOpen(false)} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');setTestSubjectId('');setAssessmentId('');setStudentPickerOpen(true);}} placeholder="Search by student name or roll number" autoComplete="off"/></div>{studentPickerOpen&&<div className="student-report-dropdown" role="listbox">{loadingOptions?<div className="student-report-empty">Loading students...</div>:filteredStudents.length?filteredStudents.map(student=><button type="button" key={student.id} role="option" aria-selected={String(student.id)===String(studentId)} className="student-report-option" onMouseDown={e=>e.preventDefault()} onClick={()=>{setStudentId(String(student.id));setStudentSearch('');setTestSubjectId('');setAssessmentId('');setStudentPickerOpen(false);}}><strong>{student.roll_number} - {student.name}</strong>{student.class_name&&<small>{student.class_name}</small>}</button>):<div className="student-report-empty">No matching students</div>}</div>}</label>}
-        {reportType==='class-test'&&<label>Subject<select aria-label="Filter class tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setAssessmentId('');}} disabled={!classId}><option value="">All subjects</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
-        {reportType==='student-test'&&<label>Subject<select aria-label="Filter student tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setAssessmentId('');}}><option value="">All subjects</option>{studentTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
-        {reportType==='class-test'&&<label>Test<select value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">All tests</option>{filteredClassAssessments.map(a=><option key={a.id} value={a.id}>{a.name} - {a.subject_name}</option>)}</select></label>}
-        {reportType==='student-test'&&<label>Test (Optional)<select value={assessmentId} onChange={e=>setAssessmentId(e.target.value)}><option value="">All tests</option>{filteredStudentAssessments.map(a=><option key={a.id} value={a.id}>{a.name} - {a.class_name} - {a.subject_name}</option>)}</select></label>}
-        {dateReport&&<fieldset className="report-subject-checks">
+        {classReport&&<label>Class<select value={classId} onChange={e=>{setClassId(e.target.value);setTestSubjectId('');setSelectedTestIds([]);}} required><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?` - ${c.section}`:''}</option>)}</select></label>}
+        {studentReport&&!isStudent&&<label className="student-report-picker"><span>Search student</span><div className="student-report-search-wrap"><Search size={15}/><input type="search" aria-label="Search student by name or roll number" aria-autocomplete="list" aria-expanded={studentPickerOpen} value={studentPickerOpen?studentSearch:selectedStudent?`${selectedStudent.roll_number} - ${selectedStudent.name}`:studentSearch} onFocus={()=>{setStudentSearch('');setStudentPickerOpen(true);}} onBlur={()=>setStudentPickerOpen(false)} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');setTestSubjectId('');setSelectedTestIds([]);setStudentPickerOpen(true);}} placeholder="Search by student name or roll number" autoComplete="off"/></div>{studentPickerOpen&&<div className="student-report-dropdown" role="listbox">{loadingOptions?<div className="student-report-empty">Loading students...</div>:filteredStudents.length?filteredStudents.map(student=><button type="button" key={student.id} role="option" aria-selected={String(student.id)===String(studentId)} className="student-report-option" onMouseDown={e=>e.preventDefault()} onClick={()=>{setStudentId(String(student.id));setStudentSearch('');setTestSubjectId('');setSelectedTestIds([]);setStudentPickerOpen(false);}}><strong>{student.roll_number} - {student.name}</strong>{student.class_name&&<small>{student.class_name}</small>}</button>):<div className="student-report-empty">No matching students</div>}</div>}</label>}
+        {reportType==='class-test'&&<label>Subject<select aria-label="Filter class tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setSelectedTestIds([]);}} disabled={!classId}><option value="">All subjects</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
+        {reportType==='student-test'&&<label>Subject<select aria-label="Filter student tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setSelectedTestIds([]);}}><option value="">All subjects</option>{studentTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
+        {(reportType==='class-test'||reportType==='student-test')&&<fieldset className="report-subject-checks">
+          <legend>Tests</legend>
+          {reportType==='class-test'&&!classId?<p>Select a class to see its tests.</p>:
+            !testOptions.length?<p>No published tests found for this selection.</p>:
+              <>
+                <div className="report-check-actions">
+                  <button type="button" className="report-check-btn" onClick={selectAllTests} disabled={!testOptions.length||allTestsSelected}>Select all</button>
+                  <button type="button" className="report-check-btn" onClick={clearAllTests} disabled={!selectedTestIds.length}>Clear all</button>
+                  <span>{selectedTestIds.length} of {testOptions.length} selected</span>
+                </div>
+                <div>{testOptions.map(a=><label key={a.id}><input type="checkbox" checked={selectedTestIds.includes(String(a.id))} onChange={()=>toggleTestId(a.id)}/>{reportType==='class-test'?`${a.name} - ${a.subject_name}`:`${a.name} - ${a.class_name} - ${a.subject_name}`}</label>)}</div>
+              </>}
+          <small>Tick the tests you want in the report; all tests are selected by default.</small>
+        </fieldset>}
+        {dateReport&&!isStudent&&<fieldset className="report-subject-checks">
           <legend>Subjects</legend>
           {!subjectClassId?<p>{reportType==='class-attendance'?'Select a class to see its subjects.':'Select a student to see their subjects.'}</p>:
             !availableSubjects.length?<p>No subjects are assigned for this selection.</p>:
               <div>{availableSubjects.map(subject=><label key={subject.id}><input type="checkbox" checked={selectedSubjectIds.includes(String(subject.id))} onChange={event=>setSelectedSubjectIds(current=>event.target.checked?[...current,String(subject.id)]:current.filter(id=>id!==String(subject.id)))}/>{subject.name}</label>)}</div>}
           <small>Attendance is recorded by class and date; selected subjects are included in the PDF details.</small>
         </fieldset>}
-        <div className="report-download-actions"><button className="primary" disabled={generating||loadingOptions||(studentReport&&!studentId)||(dateReport&&!selectedSubjectIds.length)}><Download size={17}/>{generating?'Preparing PDF...':'Download PDF'}</button></div>
+        <div className="report-download-actions"><button className="primary" disabled={generating||loadingOptions||(studentReport&&!isStudent&&!studentId)||(dateReport&&!isStudent&&!selectedSubjectIds.length)||((reportType==='class-test'||reportType==='student-test')&&testOptions.length&&!selectedTestIds.length)}><Download size={17}/>{generating?'Preparing PDF...':'Download PDF'}</button></div>
       </form>
     </section>
     {pdfSelectOpen&&<div className="modal-backdrop"><section className="modal pdf-select-modal" role="dialog" aria-modal="true" aria-labelledby="report-pdf-select-title">

@@ -1,4 +1,11 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const PDFDocument = require('pdfkit');
+
+const ACADEMY_LOGO_PATH = [
+  path.join(__dirname, '..', 'assets', 'logo.png'),
+  path.join(__dirname, '..', '..', 'frontend', 'public', 'logo.png')
+].find(candidate => fs.existsSync(candidate)) || null;
 
 function validReportDateRange(from,to) {
   const isDate=value=>{
@@ -9,7 +16,7 @@ function validReportDateRange(from,to) {
   return isDate(from)&&isDate(to)&&from<=to;
 }
 
-function sendPdfReport(res,{title,subtitle,headers,rows,filename,widths}) {
+function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,filename,widths}) {
   const doc=new PDFDocument({size:'A4',layout:'landscape',margin:36});
   const margin=36;
   const tableWidth=doc.page.width-margin*2;
@@ -18,20 +25,13 @@ function sendPdfReport(res,{title,subtitle,headers,rows,filename,widths}) {
   const columnWidths=ratios.map(value=>tableWidth*Number(value||1)/ratioTotal);
   const fontSize=headers.length>12?6.5:headers.length>9?7:8;
   const cellPad=headers.length>10?3:6;
+  const statusColIndex=headers.findIndex(header=>/^(status|result)$/i.test(String(header??'').trim()));
   let y=0;
+  let pageNumber=0;
   res.setHeader('Content-Type','application/pdf');
   res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
   doc.pipe(res);
-  const drawPageHeader=()=>{
-    y=36;
-    doc.font('Helvetica-Bold').fontSize(18).fillColor('#172a52').text(title,margin,y,{width:tableWidth});
-    const subtitleY=y+25;
-    doc.font('Helvetica').fontSize(9).fillColor('#667085');
-    const subtitleHeight=doc.heightOfString(subtitle,{width:tableWidth});
-    doc.text(subtitle,margin,subtitleY,{width:tableWidth});
-    const generatedY=subtitleY+subtitleHeight+5;
-    doc.fontSize(8).text(`Generated: ${new Date().toLocaleString()}`,margin,generatedY,{width:tableWidth});
-    y=generatedY+14;
+  const drawTableHeader=()=>{
     doc.font('Helvetica-Bold').fontSize(fontSize).fillColor('#172a52');
     const headerHeight=Math.max(24,...headers.map((header,index)=>doc.heightOfString(String(header??''),{width:Math.max(8,columnWidths[index]-cellPad*2)})+12));
     doc.rect(margin,y,tableWidth,headerHeight).fill('#edf2ff');
@@ -39,6 +39,55 @@ function sendPdfReport(res,{title,subtitle,headers,rows,filename,widths}) {
     let headerX=margin;
     headers.forEach((header,index)=>{doc.text(String(header??''),headerX+cellPad,y+6,{width:Math.max(8,columnWidths[index]-cellPad*2)});headerX+=columnWidths[index];});
     y+=headerHeight;
+  };
+  const drawPageHeader=()=>{
+    pageNumber+=1;
+    y=28;
+    if(pageNumber===1){
+      const logoSize=54;
+      const headerHeight=62;
+      doc.roundedRect(margin,y,tableWidth,headerHeight,8).fillAndStroke('#f4f7ff','#dbe4ff');
+      if(ACADEMY_LOGO_PATH){
+        try{doc.image(ACADEMY_LOGO_PATH,margin+12,y+4,{fit:[logoSize,logoSize],align:'center',valign:'center'});}
+        catch{/* ignore unreadable logo */}
+      }
+      const textX=ACADEMY_LOGO_PATH?margin+logoSize+24:margin+16;
+      const textWidth=tableWidth-(ACADEMY_LOGO_PATH?logoSize+36:32);
+      doc.font('Helvetica-Bold').fontSize(22).fillColor('#172a52').text('Rising Star Academy & School',textX,y+11,{width:textWidth,align:'center'});
+      doc.font('Helvetica-Bold').fontSize(12).fillColor('#3157d5').text(title,textX,y+39,{width:textWidth,align:'center'});
+      y+=headerHeight+10;
+      doc.font('Helvetica').fontSize(9).fillColor('#667085');
+      const subtitleHeight=doc.heightOfString(subtitle,{width:tableWidth});
+      doc.text(subtitle,margin,y,{width:tableWidth});
+      y+=subtitleHeight+4;
+      if(Array.isArray(fields)&&fields.length){
+        const fieldGap=8;
+        const fieldWidth=(tableWidth-fieldGap*(fields.length-1))/fields.length;
+        const fieldLines=fields.map(field=>doc.heightOfString(String(field.value??'—'),{width:fieldWidth-16}));
+        const fieldBoxHeight=Math.max(40,...fieldLines.map(height=>height+26));
+        if(y+fieldBoxHeight>doc.page.height-margin) doc.addPage();
+        doc.roundedRect(margin,y,tableWidth,fieldBoxHeight,7).fillAndStroke('#fff','#dbe4ff');
+        fields.forEach((field,index)=>{
+          const fieldX=margin+index*(fieldWidth+fieldGap);
+          if(index>0) doc.moveTo(fieldX-fieldGap/2,y+7).lineTo(fieldX-fieldGap/2,y+fieldBoxHeight-7).lineWidth(.5).strokeColor('#e4e7ec').stroke();
+          doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#3157d5').text(String(field.label??'').toUpperCase(),fieldX+8,y+8,{width:fieldWidth-16});
+          doc.font('Helvetica-Bold').fontSize(11).fillColor('#172a52').text(String(field.value??'—'),fieldX+8,y+22,{width:fieldWidth-16});
+        });
+        y+=fieldBoxHeight+8;
+      }
+      doc.font('Helvetica').fontSize(8).fillColor('#667085').text(`Generated: ${new Date().toLocaleString()}`,margin,y,{width:tableWidth});
+      y+=14;
+    }else{
+      if(ACADEMY_LOGO_PATH){
+        try{doc.image(ACADEMY_LOGO_PATH,margin,y,{fit:[24,24]});}
+        catch{/* ignore unreadable logo */}
+      }
+      const compactX=ACADEMY_LOGO_PATH?margin+32:margin;
+      doc.font('Helvetica-Bold').fontSize(13).fillColor('#172a52').text('Rising Star Academy & School',compactX,y+1,{width:tableWidth-(compactX-margin)});
+      doc.font('Helvetica').fontSize(8).fillColor('#667085').text(title,compactX,y+16,{width:tableWidth-(compactX-margin)});
+      y+=30;
+    }
+    drawTableHeader();
   };
   doc.on('pageAdded',drawPageHeader);
   drawPageHeader();
@@ -50,13 +99,57 @@ function sendPdfReport(res,{title,subtitle,headers,rows,filename,widths}) {
       doc.font('Helvetica').fontSize(fontSize);
       const rowHeight=Math.max(22,...values.map((value,index)=>doc.heightOfString(value,{width:Math.max(8,columnWidths[index]-cellPad*2)})+8));
       if(y+rowHeight>doc.page.height-margin) doc.addPage();
-      if(rowIndex%2===1) doc.rect(margin,y,tableWidth,rowHeight).fill('#f8fafc');
-      doc.font('Helvetica').fontSize(fontSize).fillColor('#344054');
+      const isFailRow=statusColIndex>=0&&values[statusColIndex]==='Fail';
+      if(isFailRow) doc.rect(margin,y,tableWidth,rowHeight).fill('#feeef1');
+      else if(rowIndex%2===1) doc.rect(margin,y,tableWidth,rowHeight).fill('#f8fafc');
       let cellX=margin;
-      values.forEach((value,index)=>{doc.text(value,cellX+cellPad,y+5,{width:Math.max(8,columnWidths[index]-cellPad*2)});cellX+=columnWidths[index];});
+      values.forEach((value,index)=>{
+        const isPassFail=index===statusColIndex&&(value==='Pass'||value==='Fail');
+        if(isPassFail){
+          doc.font('Helvetica-Bold').fontSize(fontSize).fillColor(value==='Pass'?'#168963':'#b9384e');
+        }else{
+          doc.font('Helvetica').fontSize(fontSize).fillColor('#344054');
+        }
+        doc.text(value,cellX+cellPad,y+5,{width:Math.max(8,columnWidths[index]-cellPad*2)});
+        cellX+=columnWidths[index];
+      });
       y+=rowHeight;
       doc.moveTo(margin,y).lineTo(margin+tableWidth,y).lineWidth(.4).strokeColor('#e4e7ec').stroke();
     });
+  }
+  if(summary&&rows.length){
+    const summaryEntries=[
+      ['Total Marks',summary.total],
+      ['Percentage',summary.percentage],
+      ['Status',summary.status]
+    ];
+    const summaryHeight=44;
+    if(y+summaryHeight>doc.page.height-margin) doc.addPage();
+    y+=8;
+    doc.roundedRect(margin,y,tableWidth,summaryHeight,7).fillAndStroke('#f4f7ff','#dbe4ff');
+    const summaryCellWidth=tableWidth/summaryEntries.length;
+    summaryEntries.forEach(([label,value],index)=>{
+      const cellX=margin+index*summaryCellWidth;
+      if(index>0) doc.moveTo(cellX,y+8).lineTo(cellX,y+summaryHeight-8).lineWidth(.5).strokeColor('#dbe4ff').stroke();
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#3157d5').text(String(label).toUpperCase(),cellX+14,y+9,{width:summaryCellWidth-28});
+      const isStatus=label==='Status';
+      doc.font('Helvetica-Bold').fontSize(13)
+        .fillColor(isStatus?(value==='Fail'?'#b9384e':value==='Pass'?'#168963':'#172a52'):'#172a52')
+        .text(String(value??'—'),cellX+14,y+23,{width:summaryCellWidth-28});
+    });
+    y+=summaryHeight+14;
+  }
+  if(footer&&rows.length){
+    const footerHeight=46;
+    if(y+footerHeight>doc.page.height-margin) doc.addPage();
+    const remarksWidth=tableWidth*0.62;
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#667085').text('REMARKS',margin,y,{width:remarksWidth});
+    doc.font('Helvetica').fontSize(9).fillColor('#344054').text('________________________________________________________________',margin,y+15,{width:remarksWidth});
+    const signatureX=margin+remarksWidth+12;
+    const signatureWidth=tableWidth-remarksWidth-12;
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#667085').text('PARENT SIGNATURE',signatureX,y,{width:signatureWidth,align:'right'});
+    doc.font('Helvetica').fontSize(9).fillColor('#344054').text('________________________________',signatureX,y+15,{width:signatureWidth,align:'right'});
+    y+=footerHeight;
   }
   doc.end();
 }
@@ -75,7 +168,7 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
   res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
   doc.pipe(res);
 
-  doc.font('Helvetica-Bold').fontSize(22).fillColor('#172a52').text('LMS Rising Star Academy',margin,y,{width:tableWidth,align:'center'});
+  doc.font('Helvetica-Bold').fontSize(22).fillColor('#172a52').text('Rising Star Academy & School',margin,y,{width:tableWidth,align:'center'});
   y+=32;
   if(teacher){
     doc.roundedRect(margin,y,tableWidth,46,8).fillAndStroke('#edf2ff','#dbe4ff');
@@ -133,7 +226,7 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
   drawTableHeader();
   doc.on('pageAdded',()=>{
     y=margin;
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#172a52').text('LMS Rising Star Academy',margin,y,{width:tableWidth});
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#172a52').text('Rising Star Academy & School',margin,y,{width:tableWidth});
     doc.font('Helvetica').fontSize(8).fillColor('#667085').text(`Assessment results · ${assessment.name}`,margin,y+17,{width:tableWidth});
     y+=34;
     drawTableHeader();
