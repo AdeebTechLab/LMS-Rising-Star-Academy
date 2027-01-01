@@ -19,7 +19,8 @@ const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
   .map(origin => origin.trim())
   .filter(Boolean);
 app.use(cors({
-  origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin))
+  origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+  exposedHeaders: ['Content-Disposition']
 }));
 app.use(express.json({ limit: '10mb' }));
 app.use('/api', rateLimit({ windowMs: 15 * 60 * 1000, limit: 300 }));
@@ -1431,8 +1432,8 @@ app.get('/api/reports/pdf', authenticate, authorize('admin','teacher','student')
     const {type,classId,assessmentId,assessmentIds,subjectId,subjectIds,studentIds,fields,status}=req.query;
     const role=req.user.role;
     const allowedTypes=role==='admin'?null
-      :role==='teacher'?['class-attendance','student-attendance','class-test','student-test']
-      :['student-attendance','student-test'];
+      :role==='teacher'?['class-test','student-test']
+      :['student-test'];
     if(allowedTypes&&!allowedTypes.includes(type)) return res.status(403).json({message:'Permission denied'});
     let studentId=req.query.studentId;
     let ownStudent=null;
@@ -1637,8 +1638,8 @@ app.get('/api/reports/pdf', authenticate, authorize('admin','teacher','student')
       if(subjectId&&(!Number.isInteger(subjectNumber)||subjectNumber<=0)) return res.status(400).json({message:'Select a valid subject'});
       const [students]=await db.execute(`SELECT s.name,s.roll_number,s.class_id,c.name class_name,c.section FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE s.id=?`,[id]);
       if(!students.length) return res.status(404).json({message:'Student not found'});
+      if(!students[0].class_id) return res.status(400).json({message:'The student is not assigned to a class'});
       if(role==='teacher'){
-        if(!students[0].class_id) return res.status(400).json({message:'The student is not assigned to a class'});
         if(!await teacherMayUseClass(db,req.user.id,students[0].class_id)) return res.status(403).json({message:'Permission denied'});
         if(subjectNumber&&!await teacherMayUseAssessment(db,req.user.id,students[0].class_id,subjectNumber)) return res.status(403).json({message:'Permission denied'});
         if(requestedAssessmentIds.length){
@@ -1656,48 +1657,62 @@ app.get('/api/reports/pdf', authenticate, authorize('admin','teacher','student')
         return Number.isInteger(num)?String(num):num.toFixed(2).replace(/\.?0+$/,'');
       };
       const passFailStatus=percentage=>percentage<40?'Fail':'Pass';
-      const params=[id];
+      const params=[id,students[0].class_id];
       let assessmentFilter='';
       if(requestedAssessmentIds.length){assessmentFilter=` AND a.id IN (${requestedAssessmentIds.map(()=>'?').join(',')})`;params.push(...requestedAssessmentIds);}
       if(subjectNumber){assessmentFilter+=' AND a.subject_id=?';params.push(subjectNumber);}
-      const [records]=await db.execute(`SELECT a.name assessment_name,DATE_FORMAT(a.examination_date,'%Y-%m-%d') examination_date,a.total_marks,s.name subject_name,c.name class_name,r.obtained_marks
-        FROM results r JOIN assessments a ON a.id=r.assessment_id JOIN subjects s ON s.id=a.subject_id JOIN classes c ON c.id=a.class_id
-        WHERE r.student_id=?${assessmentFilter} ORDER BY a.examination_date DESC,a.id DESC`,params);
+      const [records]=await db.execute(`SELECT a.name assessment_name,a.total_marks,s.name subject_name,r.obtained_marks
+        FROM assessments a
+        JOIN subjects s ON s.id=a.subject_id
+        LEFT JOIN results r ON r.assessment_id=a.id AND r.student_id=?
+        WHERE a.class_id=? AND a.status='published'${assessmentFilter}
+        ORDER BY s.name ASC,a.examination_date ASC,a.id ASC`,params);
       title='Student Test Report';
-      subtitle=`Pass mark: 40% | Tests included: ${records.length}`;
       headerFields=[
         {label:'Roll Number',value:students[0].roll_number||'—'},
         {label:'Name',value:students[0].name||'—'},
         {label:'Class',value:students[0].class_name?`${students[0].class_name}${students[0].section?` - ${students[0].section}`:''}`:'Not assigned'}
       ];
-      headers=['Test','Subject','Class','Date','Marks','Percentage','Status'];
-      widths=[1.5,1.1,0.9,1.0,1.0,0.9,0.8];
-      rows=records.map(record=>{
-        const pct=100*Number(record.obtained_marks)/Number(record.total_marks);
-        return [
-          record.assessment_name,
-          record.subject_name,
-          record.class_name,
-          record.examination_date?String(record.examination_date).slice(0,10):'—',
-          `${formatMark(record.obtained_marks)} / ${formatMark(record.total_marks)}`,
-          `${pct.toFixed(1)}%`,
-          passFailStatus(pct)
-        ];
+      headers=[''];
+      widths=[0.8];
+      records.forEach(record=>{
+        headers.push(`${record.subject_name}\n${record.assessment_name}`);
+        widths.push(1);
       });
+      headers.push('Total','Result');
+      widths.push(1.3,0.9);
+      let totalObtained=0;
+      let totalMarks=0;
+      let hasAnyMark=false;
+      const obtainedCells=records.map(record=>{
+        if(record.obtained_marks===null||record.obtained_marks===undefined) return '—';
+        const obtained=Number(record.obtained_marks);
+        totalObtained+=obtained;
+        totalMarks+=Number(record.total_marks||0);
+        hasAnyMark=true;
+        return `${formatMark(obtained)} / ${formatMark(record.total_marks)}`;
+      });
+      const percentageCells=records.map((record,index)=>obtainedCells[index]==='—'?'—':`${(100*Number(record.obtained_marks)/Number(record.total_marks)).toFixed(1)}%`);
+      const overallPct=hasAnyMark&&totalMarks>0?100*totalObtained/totalMarks:null;
+      const overallStatus=overallPct!==null?passFailStatus(overallPct):'—';
+      rows=records.length?[
+        ['O.M',...obtainedCells,hasAnyMark?`${formatMark(totalObtained)} / ${formatMark(totalMarks)}`:'—',overallStatus],
+        ['%age',...percentageCells,overallPct!==null?`${overallPct.toFixed(1)}%`:'—',overallStatus]
+      ]:[];
       if(records.length){
-        const totalObtained=records.reduce((sum,record)=>sum+Number(record.obtained_marks||0),0);
-        const totalMarks=records.reduce((sum,record)=>sum+Number(record.total_marks||0),0);
-        const overallPct=totalMarks>0?100*totalObtained/totalMarks:null;
-        summary={
-          total:`${formatMark(totalObtained)} / ${formatMark(totalMarks)}`,
-          percentage:overallPct!==null?`${overallPct.toFixed(1)}%`:'—',
-          status:overallPct!==null?passFailStatus(overallPct):'—'
-        };
         footer=true;
+        if(hasAnyMark){
+          summary={
+            total:`${formatMark(totalObtained)} / ${formatMark(totalMarks)}`,
+            percentage:overallPct!==null?`${overallPct.toFixed(1)}%`:'—',
+            status:overallStatus
+          };
+        }
       }
       const safeName=String(students[0].name||'student').trim().replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'')||'student';
       const safeRoll=String(students[0].roll_number||'').trim().replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
-      filename=`student-test-${safeName}${safeRoll?`-${safeRoll}`:''}.pdf`;
+      const safeClass=String(students[0].class_name||'').trim().replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+      filename=`student-test-${safeName}${safeRoll?`-${safeRoll}`:''}${safeClass?`-${safeClass}`:''}.pdf`;
     }else if(type==='students'){
       const requestedIds=[...new Set(String(studentIds||'').split(',').filter(Boolean).map(Number))];
       if(requestedIds.length>500||requestedIds.some(id=>!Number.isInteger(id)||id<=0)) return res.status(400).json({message:'Select valid students'});

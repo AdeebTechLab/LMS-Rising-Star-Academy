@@ -1594,7 +1594,7 @@ function FinancialReports({role='admin'}){
   };
   const downloadReport=async event=>{
     event.preventDefault();
-    if(!reportCategory){setError('Select a report type (Attendance, Test, or Personal Information)');return;}
+    if(!reportCategory){setError(isAdmin?'Select a report type (Attendance, Test, or Personal Information)':'Select a report type (Test)');return;}
     if(!isStudent&&!reportScope){setError('Select Class or Student');return;}
     if(reportType==='student-info'){
       if(loadingOptions) return;
@@ -1678,14 +1678,14 @@ function FinancialReports({role='admin'}){
     }finally{setGenerating(false);}
   };
   return <>
-    <PageHeader title="Report PDF" subtitle="Generate and download attendance, test, student, and class reports"/>
+    <PageHeader title="Report PDF" subtitle={isAdmin?'Generate and download attendance, test, student, and class reports':'Generate and download test reports'}/>
     {error&&<div className="alert error">{error}</div>}
     <section className="panel report-builder">
       <div className="report-builder-heading"><FileBarChart size={22}/><div><strong>PDF Report</strong><span>Choose the report, apply filters, and download it.</span></div></div>
       <form className="form-grid report-filter-grid" onSubmit={downloadReport}>
         <label>Report Type<select aria-label="Report Type" value={reportCategory} onChange={e=>{setReportCategory(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setSelectedTestIds([]);setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
           <option value="">Select report type</option>
-          <option value="attendance">Attendance</option>
+          {isAdmin&&<option value="attendance">Attendance</option>}
           <option value="test">Test</option>
           {isAdmin&&<option value="info">Personal Information</option>}
         </select></label>

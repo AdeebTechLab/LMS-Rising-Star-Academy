@@ -53,13 +53,15 @@ function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,fi
       }
       const textX=ACADEMY_LOGO_PATH?margin+logoSize+24:margin+16;
       const textWidth=tableWidth-(ACADEMY_LOGO_PATH?logoSize+36:32);
-      doc.font('Helvetica-Bold').fontSize(22).fillColor('#172a52').text('Rising Star Academy & School',textX,y+11,{width:textWidth,align:'center'});
+      doc.font('Times-Bold').fontSize(22).fillColor('#172a52').text('Rising Star School & Academy',textX,y+11,{width:textWidth,align:'center'});
       doc.font('Helvetica-Bold').fontSize(12).fillColor('#3157d5').text(title,textX,y+39,{width:textWidth,align:'center'});
       y+=headerHeight+10;
-      doc.font('Helvetica').fontSize(9).fillColor('#667085');
-      const subtitleHeight=doc.heightOfString(subtitle,{width:tableWidth});
-      doc.text(subtitle,margin,y,{width:tableWidth});
-      y+=subtitleHeight+4;
+      if(subtitle){
+        doc.font('Helvetica').fontSize(9).fillColor('#667085');
+        const subtitleHeight=doc.heightOfString(subtitle,{width:tableWidth});
+        doc.text(subtitle,margin,y,{width:tableWidth});
+        y+=subtitleHeight+4;
+      }
       if(Array.isArray(fields)&&fields.length){
         const fieldGap=8;
         const fieldWidth=(tableWidth-fieldGap*(fields.length-1))/fields.length;
@@ -75,15 +77,13 @@ function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,fi
         });
         y+=fieldBoxHeight+8;
       }
-      doc.font('Helvetica').fontSize(8).fillColor('#667085').text(`Generated: ${new Date().toLocaleString()}`,margin,y,{width:tableWidth});
-      y+=14;
     }else{
       if(ACADEMY_LOGO_PATH){
         try{doc.image(ACADEMY_LOGO_PATH,margin,y,{fit:[24,24]});}
         catch{/* ignore unreadable logo */}
       }
       const compactX=ACADEMY_LOGO_PATH?margin+32:margin;
-      doc.font('Helvetica-Bold').fontSize(13).fillColor('#172a52').text('Rising Star Academy & School',compactX,y+1,{width:tableWidth-(compactX-margin)});
+      doc.font('Times-Bold').fontSize(13).fillColor('#172a52').text('Rising Star School & Academy',compactX,y+1,{width:tableWidth-(compactX-margin)});
       doc.font('Helvetica').fontSize(8).fillColor('#667085').text(title,compactX,y+16,{width:tableWidth-(compactX-margin)});
       y+=30;
     }
@@ -140,15 +140,22 @@ function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,fi
     y+=summaryHeight+14;
   }
   if(footer&&rows.length){
-    const footerHeight=46;
+    const footerHeight=28;
     if(y+footerHeight>doc.page.height-margin) doc.addPage();
-    const remarksWidth=tableWidth*0.62;
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#667085').text('REMARKS',margin,y,{width:remarksWidth});
-    doc.font('Helvetica').fontSize(9).fillColor('#344054').text('________________________________________________________________',margin,y+15,{width:remarksWidth});
+    const remarksWidth=tableWidth*0.52;
     const signatureX=margin+remarksWidth+12;
     const signatureWidth=tableWidth-remarksWidth-12;
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#667085').text('PARENT SIGNATURE',signatureX,y,{width:signatureWidth,align:'right'});
-    doc.font('Helvetica').fontSize(9).fillColor('#344054').text('________________________________',signatureX,y+15,{width:signatureWidth,align:'right'});
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#667085').text('REMARKS',margin,y,{width:remarksWidth});
+    const remarksLabelWidth=doc.widthOfString('REMARKS');
+    doc.font('Helvetica').fontSize(8).fillColor('#344054');
+    const underscoreWidth=doc.widthOfString('_')||5;
+    const remarksLineWidth=remarksWidth-remarksLabelWidth-8;
+    doc.text('_'.repeat(Math.max(10,Math.floor(remarksLineWidth/underscoreWidth))),margin+remarksLabelWidth+8,y,{width:remarksLineWidth});
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#667085').text('PARENT\'S SIGNATURE',signatureX,y,{width:signatureWidth});
+    const signatureLabelWidth=doc.widthOfString('PARENT\'S SIGNATURE');
+    doc.font('Helvetica').fontSize(8).fillColor('#344054');
+    const signatureLineWidth=signatureWidth-signatureLabelWidth-8;
+    doc.text('_'.repeat(Math.max(10,Math.floor(signatureLineWidth/underscoreWidth))),signatureX+signatureLabelWidth+8,y,{width:signatureLineWidth});
     y+=footerHeight;
   }
   doc.end();
@@ -168,7 +175,7 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
   res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
   doc.pipe(res);
 
-  doc.font('Helvetica-Bold').fontSize(22).fillColor('#172a52').text('Rising Star Academy & School',margin,y,{width:tableWidth,align:'center'});
+  doc.font('Times-Bold').fontSize(22).fillColor('#172a52').text('Rising Star School & Academy',margin,y,{width:tableWidth,align:'center'});
   y+=32;
   if(teacher){
     doc.roundedRect(margin,y,tableWidth,46,8).fillAndStroke('#edf2ff','#dbe4ff');
@@ -226,7 +233,7 @@ function sendAssessmentResultsPdf(res,{assessment,students,teacher,filename}) {
   drawTableHeader();
   doc.on('pageAdded',()=>{
     y=margin;
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#172a52').text('Rising Star Academy & School',margin,y,{width:tableWidth});
+    doc.font('Times-Bold').fontSize(12).fillColor('#172a52').text('Rising Star School & Academy',margin,y,{width:tableWidth});
     doc.font('Helvetica').fontSize(8).fillColor('#667085').text(`Assessment results · ${assessment.name}`,margin,y+17,{width:tableWidth});
     y+=34;
     drawTableHeader();
