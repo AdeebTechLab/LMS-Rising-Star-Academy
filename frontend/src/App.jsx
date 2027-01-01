@@ -1465,7 +1465,7 @@ function FinancialReports({role='admin'}){
   const isStudent=role==='student';
   const [reportCategory,setReportCategory]=useState('');
   const [reportScope,setReportScope]=useState('');
-  const effectiveScope=isStudent?'student':reportScope;
+  const effectiveScope=isStudent?'student':reportCategory==='award'?'class':reportScope;
   const reportType=reportCategory&&effectiveScope?`${effectiveScope}-${reportCategory}`:'';
   const [classes,setClasses]=useState([]);
   const [allStudents,setAllStudents]=useState([]);
@@ -1515,7 +1515,7 @@ function FinancialReports({role='admin'}){
   const studentTestSubjectOptions=subjects.filter(subject=>studentTestSubjectIds.has(Number(subject.id)));
   const filteredStudents=students.filter(student=>`${student.roll_number} ${student.name}`.toLowerCase().includes(studentSearch.trim().toLowerCase()));
   const selectedStudent=students.find(student=>String(student.id)===String(studentId));
-  const classReport=reportType==='class-attendance'||reportType==='class-test';
+  const classReport=reportType==='class-attendance'||reportType==='class-test'||reportType==='class-award';
   const studentReport=reportType==='student-attendance'||reportType==='student-test';
   const dateReport=reportType==='class-attendance'||reportType==='student-attendance';
   const subjectClassId=reportType==='class-attendance'?classId:reportType==='student-attendance'?selectedStudent?.class_id:'';
@@ -1594,8 +1594,8 @@ function FinancialReports({role='admin'}){
   };
   const downloadReport=async event=>{
     event.preventDefault();
-    if(!reportCategory){setError(isAdmin?'Select a report type (Attendance, Test, or Personal Information)':'Select a report type (Test)');return;}
-    if(!isStudent&&!reportScope){setError('Select Class or Student');return;}
+    if(!reportCategory){setError(isAdmin?'Select a report type (Attendance, Test, Award List, or Personal Information)':'Select a report type (Test)');return;}
+    if(!isStudent&&reportCategory!=='award'&&!reportScope){setError('Select Class or Student');return;}
     if(reportType==='student-info'){
       if(loadingOptions) return;
       if(!studentStatusFilter){
@@ -1637,6 +1637,10 @@ function FinancialReports({role='admin'}){
       setError('Select at least one test');
       return;
     }
+    if(reportType==='class-award'&&!testSubjectId){
+      setError('Select a subject');
+      return;
+    }
     setError('');
     setGenerating(true);
     try{
@@ -1653,6 +1657,8 @@ function FinancialReports({role='admin'}){
         params.type='classes';
         if(classId)params.classId=classId;
         if(testSubjectId)params.subjectId=testSubjectId;
+      }else if(reportType==='class-award'){
+        Object.assign(params,{classId,subjectId:testSubjectId});
       }else{
         if(!isStudent)params.studentId=studentId;
         if(selectedTestIds.length) params.assessmentIds=selectedTestIds.join(',');
@@ -1678,7 +1684,7 @@ function FinancialReports({role='admin'}){
     }finally{setGenerating(false);}
   };
   return <>
-    <PageHeader title="Report PDF" subtitle={isAdmin?'Generate and download attendance, test, student, and class reports':'Generate and download test reports'}/>
+    <PageHeader title="Report PDF" subtitle={isAdmin?'Generate and download attendance, test, award, student, and class reports':'Generate and download test reports'}/>
     {error&&<div className="alert error">{error}</div>}
     <section className="panel report-builder">
       <div className="report-builder-heading"><FileBarChart size={22}/><div><strong>PDF Report</strong><span>Choose the report, apply filters, and download it.</span></div></div>
@@ -1687,9 +1693,10 @@ function FinancialReports({role='admin'}){
           <option value="">Select report type</option>
           {isAdmin&&<option value="attendance">Attendance</option>}
           <option value="test">Test</option>
+          {isAdmin&&<option value="award">Award List</option>}
           {isAdmin&&<option value="info">Personal Information</option>}
         </select></label>
-        {reportCategory&&!isStudent&&<label>Report For<select aria-label="Report For" value={reportScope} onChange={e=>{setReportScope(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setSelectedTestIds([]);setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
+        {reportCategory&&reportCategory!=='award'&&!isStudent&&<label>Report For<select aria-label="Report For" value={reportScope} onChange={e=>{setReportScope(e.target.value);setClassId('');setStudentId('');setTestSubjectId('');setStudentSearch('');setStudentPickerOpen(false);setSelectedTestIds([]);setStudentStatusFilter('');setPdfSelectOpen(false);setError('');}} required>
           <option value="">Select class or student</option>
           <option value="class">Class</option>
           <option value="student">Student</option>
@@ -1700,6 +1707,7 @@ function FinancialReports({role='admin'}){
         {classReport&&<label>Class<select value={classId} onChange={e=>{setClassId(e.target.value);setTestSubjectId('');setSelectedTestIds([]);}} required><option value="">Select class</option>{classes.map(c=><option key={c.id} value={c.id}>{c.name}{c.section?` - ${c.section}`:''}</option>)}</select></label>}
         {studentReport&&!isStudent&&<label className="student-report-picker"><span>Search student</span><div className="student-report-search-wrap"><Search size={15}/><input type="search" aria-label="Search student by name or roll number" aria-autocomplete="list" aria-expanded={studentPickerOpen} value={studentPickerOpen?studentSearch:selectedStudent?`${selectedStudent.roll_number} - ${selectedStudent.name}`:studentSearch} onFocus={()=>{setStudentSearch('');setStudentPickerOpen(true);}} onBlur={()=>setStudentPickerOpen(false)} onChange={e=>{setStudentSearch(e.target.value);setStudentId('');setTestSubjectId('');setSelectedTestIds([]);setStudentPickerOpen(true);}} placeholder="Search by student name or roll number" autoComplete="off"/></div>{studentPickerOpen&&<div className="student-report-dropdown" role="listbox">{loadingOptions?<div className="student-report-empty">Loading students...</div>:filteredStudents.length?filteredStudents.map(student=><button type="button" key={student.id} role="option" aria-selected={String(student.id)===String(studentId)} className="student-report-option" onMouseDown={e=>e.preventDefault()} onClick={()=>{setStudentId(String(student.id));setStudentSearch('');setTestSubjectId('');setSelectedTestIds([]);setStudentPickerOpen(false);}}><strong>{student.roll_number} - {student.name}</strong>{student.class_name&&<small>{student.class_name}</small>}</button>):<div className="student-report-empty">No matching students</div>}</div>}</label>}
         {reportType==='class-test'&&<label>Subject<select aria-label="Filter class tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setSelectedTestIds([]);}} disabled={!classId}><option value="">All subjects</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
+        {reportType==='class-award'&&<label>Subject<select aria-label="Select subject for award list" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);}} disabled={!classId} required><option value="">Select subject</option>{classTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
         {reportType==='student-test'&&<label>Subject<select aria-label="Filter student tests by subject" value={testSubjectId} onChange={e=>{setTestSubjectId(e.target.value);setSelectedTestIds([]);}}><option value="">All subjects</option>{studentTestSubjectOptions.map(subject=><option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>}
         {(reportType==='class-test'||reportType==='student-test')&&<fieldset className="report-subject-checks">
           <legend>Tests</legend>
@@ -1722,7 +1730,7 @@ function FinancialReports({role='admin'}){
               <div>{availableSubjects.map(subject=><label key={subject.id}><input type="checkbox" checked={selectedSubjectIds.includes(String(subject.id))} onChange={event=>setSelectedSubjectIds(current=>event.target.checked?[...current,String(subject.id)]:current.filter(id=>id!==String(subject.id)))}/>{subject.name}</label>)}</div>}
           <small>Attendance is recorded by class and date; selected subjects are included in the PDF details.</small>
         </fieldset>}
-        <div className="report-download-actions"><button className="primary" disabled={generating||loadingOptions||(studentReport&&!isStudent&&!studentId)||(dateReport&&!isStudent&&!selectedSubjectIds.length)||((reportType==='class-test'||reportType==='student-test')&&testOptions.length&&!selectedTestIds.length)}><Download size={17}/>{generating?'Preparing PDF...':'Download PDF'}</button></div>
+        <div className="report-download-actions"><button className="primary" disabled={generating||loadingOptions||(studentReport&&!isStudent&&!studentId)||(dateReport&&!isStudent&&!selectedSubjectIds.length)||((reportType==='class-test'||reportType==='student-test')&&testOptions.length&&!selectedTestIds.length)||(reportType==='class-award'&&(!classId||!testSubjectId))}><Download size={17}/>{generating?'Preparing PDF...':'Download PDF'}</button></div>
       </form>
     </section>
     {pdfSelectOpen&&<div className="modal-backdrop"><section className="modal pdf-select-modal" role="dialog" aria-modal="true" aria-labelledby="report-pdf-select-title">

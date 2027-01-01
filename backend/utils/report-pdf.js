@@ -16,8 +16,8 @@ function validReportDateRange(from,to) {
   return isDate(from)&&isDate(to)&&from<=to;
 }
 
-function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,filename,widths}) {
-  const doc=new PDFDocument({size:'A4',layout:'landscape',margin:36});
+function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,filename,widths,layout}) {
+  const doc=new PDFDocument({size:'A4',layout:layout==='portrait'?'portrait':'landscape',margin:36});
   const margin=36;
   const tableWidth=doc.page.width-margin*2;
   const ratios=Array.isArray(widths)&&widths.length===headers.length?widths:headers.map(()=>1);
@@ -100,11 +100,12 @@ function sendPdfReport(res,{title,subtitle,fields,summary,footer,headers,rows,fi
       const rowHeight=Math.max(22,...values.map((value,index)=>doc.heightOfString(value,{width:Math.max(8,columnWidths[index]-cellPad*2)})+8));
       if(y+rowHeight>doc.page.height-margin) doc.addPage();
       const isFailRow=statusColIndex>=0&&values[statusColIndex]==='Fail';
+      const isStatusRow=values[0].trim().toLowerCase()==='status';
       if(isFailRow) doc.rect(margin,y,tableWidth,rowHeight).fill('#feeef1');
       else if(rowIndex%2===1) doc.rect(margin,y,tableWidth,rowHeight).fill('#f8fafc');
       let cellX=margin;
       values.forEach((value,index)=>{
-        const isPassFail=index===statusColIndex&&(value==='Pass'||value==='Fail');
+        const isPassFail=(index===statusColIndex||isStatusRow)&&(value==='Pass'||value==='Fail');
         if(isPassFail){
           doc.font('Helvetica-Bold').fontSize(fontSize).fillColor(value==='Pass'?'#168963':'#b9384e');
         }else{
