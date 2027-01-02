@@ -1669,8 +1669,16 @@ app.get('/api/reports/pdf', authenticate, authorize('admin','teacher','student')
         LEFT JOIN results r ON r.assessment_id=a.id AND r.student_id=?
         WHERE a.class_id=? AND a.status='published'${assessmentFilter}
         ORDER BY a.examination_date ASC,a.id ASC`,params);
+      const [enrolledSubjects]=await db.execute(`SELECT s.name
+        FROM student_subjects ss
+        JOIN subjects s ON s.id=ss.subject_id
+        WHERE ss.student_id=? AND s.active=TRUE${subjectNumber?' AND s.id=?':''}
+        ORDER BY s.name`,subjectNumber?[id,subjectNumber]:[id]);
       const markedRecords=allRecords.filter(record=>record.obtained_marks!==null&&record.obtained_marks!==undefined);
-      const subjectNames=[...new Set(markedRecords.map(record=>record.subject_name))].sort((a,b)=>a.localeCompare(b));
+      const subjectNames=[...new Set([
+        ...enrolledSubjects.map(row=>row.name),
+        ...markedRecords.map(record=>record.subject_name)
+      ])].sort((a,b)=>a.localeCompare(b));
       const subjectSet=new Set(subjectNames);
       const relevantRecords=allRecords.filter(record=>subjectSet.has(record.subject_name));
       const cellMap=new Map();
@@ -1681,65 +1689,47 @@ app.get('/api/reports/pdf', authenticate, authorize('admin','teacher','student')
         cell.total+=Number(record.total_marks||0);
         cellMap.set(key,cell);
       });
-      const testNames=[];
-      const testFirstDate=new Map();
-      relevantRecords.forEach(record=>{
-        const date=String(record.examination_date||'9999-12-31');
-        if(!testFirstDate.has(record.assessment_name)){
-          testNames.push(record.assessment_name);
-          testFirstDate.set(record.assessment_name,date);
-        }else if(date<testFirstDate.get(record.assessment_name)){
-          testFirstDate.set(record.assessment_name,date);
-        }
-      });
-      testNames.sort((a,b)=>testFirstDate.get(a).localeCompare(testFirstDate.get(b))||a.localeCompare(b));
+      const testNames=[...new Set(relevantRecords.map(record=>record.assessment_name))];
+      testNames.sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true,sensitivity:'base'}));
       title='Student Test Report';
       headerFields=[
         {label:'Roll Number',value:students[0].roll_number||'—'},
         {label:'Name',value:students[0].name||'—'},
         {label:'Class',value:students[0].class_name?`${students[0].class_name}${students[0].section?` - ${students[0].section}`:''}`:'Not assigned'}
       ];
-      headers=['Test',...subjectNames];
-      widths=[1.2,...subjectNames.map(()=>1)];
-      const subjectTotals=new Map(subjectNames.map(name=>[name,{obtained:0,total:0,hasMark:false}]));
-      const testRows=testNames.map(testName=>[testName,...subjectNames.map(subjectName=>{
-        const cell=cellMap.get(`${subjectName}||${testName}`);
-        if(!cell) return '—';
-        const total=subjectTotals.get(subjectName);
-        total.obtained+=cell.obtained;
-        total.total+=cell.total;
-        total.hasMark=true;
-        return `${formatMark(cell.obtained)} / ${formatMark(cell.total)}`;
-      })]);
-      rows=[...testRows];
-      if(subjectNames.length){
-        rows.push(['Total',...subjectNames.map(subjectName=>{
-          const total=subjectTotals.get(subjectName);
-          return total.hasMark?`${formatMark(total.obtained)} / ${formatMark(total.total)}`:'—';
-        })]);
-        rows.push(['%age',...subjectNames.map(subjectName=>{
-          const total=subjectTotals.get(subjectName);
-          return total.hasMark&&total.total>0?`${(100*total.obtained/total.total).toFixed(1)}%`:'—';
-        })]);
-        rows.push(['Status',...subjectNames.map(subjectName=>{
-          const total=subjectTotals.get(subjectName);
-          if(!total.hasMark||!(total.total>0)) return '—';
-          return passFailStatus(100*total.obtained/total.total);
-        })]);
-      }
+      headers=['Subject',...testNames,'Total','% age','Status'];
+      widths=[1.45,...testNames.map(()=>0.9),1.05,0.78,0.72];
       let overallObtained=0;
       let overallTotal=0;
       let overallHasMark=false;
-      subjectNames.forEach(subjectName=>{
-        const total=subjectTotals.get(subjectName);
-        if(total.hasMark){
-          overallObtained+=total.obtained;
-          overallTotal+=total.total;
+      rows=subjectNames.map(subjectName=>{
+        let subjectObtained=0;
+        let subjectTotal=0;
+        let subjectHasMark=false;
+        const testCells=testNames.map(testName=>{
+          const cell=cellMap.get(`${subjectName}||${testName}`);
+          if(!cell) return '—';
+          subjectObtained+=cell.obtained;
+          subjectTotal+=cell.total;
+          subjectHasMark=true;
+          return `${formatMark(cell.obtained)} / ${formatMark(cell.total)}`;
+        });
+        if(subjectHasMark){
+          overallObtained+=subjectObtained;
+          overallTotal+=subjectTotal;
           overallHasMark=true;
         }
+        const subjectPct=subjectHasMark&&subjectTotal>0?100*subjectObtained/subjectTotal:null;
+        return [
+          subjectName,
+          ...testCells,
+          subjectHasMark?`${formatMark(subjectObtained)} / ${formatMark(subjectTotal)}`:'—',
+          subjectPct!==null?`${subjectPct.toFixed(1)}%`:'—',
+          subjectPct!==null?passFailStatus(subjectPct):'—'
+        ];
       });
       const overallPct=overallHasMark&&overallTotal>0?100*overallObtained/overallTotal:null;
-      if(relevantRecords.length){
+      if(subjectNames.length||relevantRecords.length){
         footer=true;
         if(overallHasMark){
           summary={
